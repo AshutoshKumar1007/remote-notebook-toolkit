@@ -1,0 +1,47 @@
+name: Offline Test & Packaging Matrix
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  offline-suite:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.9", "3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and offline test dependencies
+        run: python -m pip install --upgrade pip && pip install ".[dev]"
+
+      - name: Build and verify sdist & wheel
+        run: |
+          python -m build
+          python -m twine check --strict dist/*
+
+      - name: Run full offline pytest suite (checkout)
+        run: python -B -m pytest -q -rs -p no:cacheprovider
+
+      - name: Verify installed wheel outside checkout
+        shell: bash
+        run: |
+          python -c '
+          import pathlib, subprocess, sys, tempfile
+          with tempfile.TemporaryDirectory() as td:
+              res = subprocess.run(["rnt", "--json", "--version"], cwd=td, capture_output=True, text=True, check=True)
+              assert "\"schema_version\": 1" in res.stdout
+          '
+        working-directory: ${{ runner.temp }}
+
+      - name: Run loopback WebSocket qualification (Linux & Windows)
+        if: matrix.python-version == '3.12'
+        run: python -B -m tools.qualify_loopback
