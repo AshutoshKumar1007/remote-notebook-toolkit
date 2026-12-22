@@ -1,6 +1,6 @@
 # rnt — Local Automation & Endpoint Design
 
-Status: **live-verified (`v0.4.0` Stage 5, 2026-12-22)** · Scope: Kaggle
+Status: **live-verified (`v0.4.0` Stages 2–6, 2026-12-22)** · Scope: Kaggle
 Last updated: 2026-12-22
 
 Core RPC schemas are live-verified against Kaggle web/API responses and `rnt/kaggle/registry.py`.
@@ -14,7 +14,7 @@ The browser is needed for **exactly one** call. Everything else is headless HTTP
 | Plane | What | Transport | Auth | Browser? |
 |---|---|---|---|---|
 | **Create** | `CreateKernelSession` only | HTTP JSON | cookies + XSRF **+ reCAPTCHA v3 token** | **Yes** — token minted by the page's Google enterprise JS |
-| **Manage** | quota, list, status, cancel, keepalive, datasources | HTTP JSON | cookies + XSRF (+ `cf_clearance`) | **No** (httpx; browser only as CF fallback) |
+| **Manage** | quota, list, status, cancel, keepalive, datasources | HTTP JSON | cookies + XSRF (+ `cf_clearance`) | **No** (httpx via `KaggleRPC`; zero silent browser fallback) |
 | **Data** | execute, stream | WebSocket (Jupyter) | JWE in proxy URL | No |
 | **Artifacts (Live)** | `/api/contents`, `/files/<rel>` | HTTPS Proxy (preferred) or WS `_RNT_PULL_V2` | JWE in proxy URL (no cookies) | No |
 
@@ -97,7 +97,7 @@ Mounted at `/kaggle/input/{mountSlug}`.
 
 ---
 
-## 4. Provisioning sequence
+## 4. Provisioning sequence *(captured browser reference — manual-gated in v0.4.0)*
 ```
 GetOrCreateKernelSession(kernelId)         → draft.sequence, status
 StartBlobUpload(__notebook__.ipynb)        → sourceToken  (+ PUT to createUrl)
@@ -107,16 +107,22 @@ grecaptcha.enterprise.execute(siteKey)      → recaptchaV3Token      [in page]
 CreateKernelSession(parameters, token)      → {id: runId}
 GetFirebaseConfig/AuthToken/UpdateUserKernelFirestoreAuth
 loop GetOrCreateKernelSession until sessionStatus == RUNNING   (~20s)
-→ proxy URL from Firestore/DOM → KernelChannel.connect
+→ proxy URL from Firestore/DOM → InteractiveSession.connect
 ```
 
-## 5. Launch ladder
+## 5. `v0.4.0` connection & auth ladder
 ```
-rnt up:
-  1. cached runId alive? (GetOrCreateKernelSession→RUNNING) → reconnect, 0 browser.
-  2. browser (persistent, headless): open notebook → harvest cookies+XSRF → start session
-     (UI click now; API-through-page later) → RPC poll to RUNNING → extract proxy URL → cache.
-  3. KernelChannel.connect(proxy_url)
+rnt auth login:
+  explicit visible Chromium -> https://www.kaggle.com/account/login -> harvest scoped
+  cookies + UA -> verify ControlPlane.get_current_user() -> save private_state.json.
+
+rnt up (zero setup code by default):
+  1. Cached bound route alive on GET /api/kernels? -> attach passively (bootstrap=False).
+     (`--wait N` polls bounded /api/kernels while starting, or awaiting idle for `--setup`.)
+  2. Route missing/expired? -> read-only ListKernelSessions reconciliation
+     (proxy_recovery_required -> user runs `rnt connect --url-stdin`; or `inactive`).
+  3. `--start` -> capacity/quota preflight, then manual Kaggle UI start guidance until
+     live CreateKernelSession/Firestore provisioning correlation is qualified end-to-end.
 ```
 
 ## 6. `rnt down`

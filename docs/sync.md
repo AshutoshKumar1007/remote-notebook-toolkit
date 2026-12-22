@@ -7,7 +7,7 @@ For historical evolution and decision benchmarks, see [`audit/01`–`05`](../../
 
 ## 1. Frozen Feature Scope & Design Invariants
 
-Because Kaggle exposes Jupyter ZeroMQ channels over WebSocket plus `GET /api/kernels` **without a Jupyter Contents API**, `rnt`'s sync subsystem is intentionally bounded to **explicit, non-destructive, verified one-way source replication and scoped Python activation**:
+Because Kaggle exposes Jupyter ZeroMQ channels over WebSocket plus `GET /api/kernels` **without relying on Jupyter Contents API write endpoints** (Kaggle's proxy exposes read-only `/api/contents` and `/files/`, used separately by `rnt pull`), `rnt`'s sync subsystem is intentionally bounded to **explicit, non-destructive, verified one-way source replication and scoped Python activation**:
 
 ### What Is Inside Feature Scope
 1. **Verified one-way source replication (`local -> remote_root`):** Adds and edits are transferred atomically, verified by SHA-256 against the active target before updating local state.
@@ -136,8 +136,8 @@ setup = [
 
 | Threshold | Default | Behavior |
 |---|---|---|
-| Per-file limit | `5 MiB` | Live `publish()`/`verify()` refuses with `SyncError` + hint to update `.rntignore` or `[sync].ignore`. `--dry-run` warns. |
-| Total tracked cap (`MAX_TRACKED_BYTES` / `MAX_PUSH_BYTES`) | `20 MiB` | `LocalManifest.scan()` sums eligible file sizes **before hashing**. Exceeding `20 MiB` aborts immediately with `TransferTooLarge` (0 local/remote hashes wasted). |
+| Per-file limit | `5 MiB` | Live `publish()`/`verify()` refuses with `SyncError` (`EXIT.REMOTE = 7`) + hint to update `.rntignore` or `[sync].ignore`. `--dry-run` warns cleanly without aborting. |
+| Total tracked cap (`MAX_TRACKED_BYTES` / `MAX_PUSH_BYTES`) | `20 MiB` | `LocalManifest.scan()` sums eligible file sizes **before hashing**. Exceeding `20 MiB` aborts live `publish()`/`verify()` immediately with `TransferTooLarge` (`EXIT.CONFLICT = 6`; 0 local/remote hashes wasted). `plan()`/`--dry-run` reports warnings without network access. |
 | Soft ignore warning (`SOFT_WARN_BYTES` / `SOFT_WARN_FILES`) | `10 MiB` or `250 files` | Emits warning in `SyncPlan.warnings`, `PublicationResult.warnings`, and logger advising to tighten `.rntignore`, `[sync].ignore`, or `[sync].root`. |
 | Inline vs. Chunked upload (`SINGLE_CALL_MAX_BYTES`) | `1 MiB` raw archive | `<= 1 MiB` sent in 1 `execute_internal`; `> 1 MiB` streamed in `512 KiB` b64 chunks with `_rnt_stage_abort()` cleanup on mid-stream failure. |
 
@@ -179,7 +179,7 @@ Because `rnt` verifies all selected and formerly tracked remote paths on every p
 
 | Command | Options | Exit Codes | Behavior |
 |---|---|---|---|
-| `rnt sync` | `--dry-run`, `--verify-only`, `--full`, `--wait N`, `--reload MOD` | `0` ok, `6` conflict (`KernelBusyError` / `SyncLockError` / `drift`), `7` `TransferTooLarge` / `SyncAckError` / `SyncError` | Connects with `bootstrap=False`. `--dry-run` is zero-network. |
+| `rnt sync` | `--dry-run`, `--verify-only`, `--full`, `--wait N`, `--reload MOD` | `0` ok, `6` conflict (`TransferTooLarge` / `KernelBusyError` / `SyncLockError` / `drift`), `7` `SyncAckError` / `SyncError` | Connects with `bootstrap=False`. `--dry-run` is zero-network. |
 | `rnt sync-status` | `--local-only` | `0` ok | Out-of-band REST readiness (`GET /api/kernels`) + local stat-cached scan; zero shell requests. |
 | `rnt exec [CODE]` | `--sync`, `--call mod:fn`, `--wait N`, `--reload MOD`, `--timeout` | `0` ok, `2` bad `--call`, `6` conflict (`StaleModuleError` / `KernelBusyError`), `7` failure | With `--sync`/`--call`/`--reload`, connects `bootstrap=False`, runs under `reservation()` + `_rnt_require`. |
 | `rnt snapshot` | `list [--limit N]`, `show <REV>`, `diff <A> [B]` | `0` ok, `5` not found | Read-only inspection of legacy `v0.4.0-alpha` snapshots. |

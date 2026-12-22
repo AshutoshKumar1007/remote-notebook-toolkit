@@ -115,15 +115,27 @@ class _FakeKernel:
 
     def execute_silent(self, code: str, **kw):
         self.silent_calls.append(code)
-        from rnt.kernel.execution import ExecutionResult
+        from rnt.kernel.execution import ExecutionResult, StreamOutput
 
-        return ExecutionResult(status="ok", stdout="__rnt_autoreload_ok__")
+        return ExecutionResult(
+            msg_id="fake-silent",
+            outputs=[StreamOutput("stdout", "__rnt_autoreload_ok__")],
+            status="ok",
+            got_reply=True,
+            got_idle=True,
+        )
 
     def execute(self, code: str, **kw):
         self.exec_calls.append(code)
-        from rnt.kernel.execution import ExecutionResult
+        from rnt.kernel.execution import ExecutionResult, StreamOutput
 
-        return ExecutionResult(status="ok", stdout="ok\n")
+        return ExecutionResult(
+            msg_id="fake-exec",
+            outputs=[StreamOutput("stdout", "ok\n")],
+            status="ok",
+            got_reply=True,
+            got_idle=True,
+        )
 
 
 def _make_fake_playwright(*, urls: list[str], cookies: list[dict], close_raises: bool = False, is_closed: bool = False):
@@ -197,7 +209,9 @@ def test_parse_notebook_url_rejects_synthetic_code_new_and_untrusted():
     assert ref.owner == "alice" and ref.slug == "my-nb"
 
 
-def test_auth_login_guards_loop_profile_lock_guest_and_account_switch(tmp_path: Path):
+def test_auth_login_guards_loop_profile_lock_guest_and_account_switch(tmp_path: Path, monkeypatch):
+    import builtins
+
     cfg = tmp_path / "cfg"
     prof = cfg / "browser"
 
@@ -208,11 +222,32 @@ def test_auth_login_guards_loop_profile_lock_guest_and_account_switch(tmp_path: 
 
     asyncio.run(_inside_loop())
 
+    # 1b. Missing playwright optional extra produces actionable error cleanly
+    real_import = builtins.__import__
+
+    def _no_pw(name, *args, **kwargs):
+        if name == "playwright" or name.startswith("playwright."):
+            raise ImportError("no playwright")
+        return real_import(name, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(builtins, "__import__", _no_pw)
+        with pytest.raises(AuthFlowError, match="Playwright is required") as exc_pw:
+            auth_login(config_dir=cfg, profile_dir=prof)
+        assert exc_pw.value.reason == "missing_playwright"
+
     # 2. Busy profile lock detected cleanly without touching Chromium SingletonLock
     prof.mkdir(parents=True)
     with launcher_mod._browser_profile_lock(prof):
         with pytest.raises(BrowserProfileBusyError):
-            auth_login(config_dir=cfg, profile_dir=prof)
+            auth_login(
+                config_dir=cfg,
+                profile_dir=prof,
+                playwright_factory=_make_fake_playwright(
+                    urls=["https://www.kaggle.com/account/login"],
+                    cookies=[],
+                ),
+            )
 
     # 3. Cancelled browser close detected cleanly
     with pytest.raises(AuthFlowError, match="closed"):
@@ -428,3 +463,79 @@ def test_two_projects_isolation_busy_attach_and_runtime_change(tmp_path: Path, m
     for legacy_flag in ("--force-new", "--teardown-orphans", "--headful"):
         res_legacy = runner.invoke(cli_main.cli, ["--json", "up", legacy_flag])
         assert res_legacy.exit_code == EXIT.USAGE
+
+
+def test_up_wait_polls_bounded_for_starting_and_setup_busy(tmp_path: Path, monkeypatch):
+    cfg = tmp_path / "cfg"
+    monkeypatch.setattr(creds_mod, "_CONFIG_DIR", cfg)
+    _seed_auth(cfg, uid=101, username="alice")
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "rnt.toml").write_text('[project]\nname = "w"\n[bootstrap]\nsetup = ["SETUP_OK = 1"]\n', encoding="utf-8")
+    proxy_url = "https://kkb-production.jupyter-proxy.kaggle.net/k/4004/JWE_W/proxy"
+
+    PrivateStateStore(cfg).bind_project(
+        project_root=proj,
+        account_key="101",
+        notebook_id=601,
+        owner="alice",
+        slug="nb-w",
+        notebook_url="https://www.kaggle.com/code/alice/nb-w",
+    )
+    PrivateStateStore(cfg).save_route(
+        project_root=proj,
+        account_key="101",
+        notebook_id=601,
+        run_id="4004",
+        host="kkb-production.jupyter-proxy.kaggle.net",
+        proxy_url=proxy_url,
+        kernel_id="k-w",
+        bound_mode="bound",
+    )
+
+    fake_cp = _FakeControl(
+        kernels={("alice", "nb-w"): {"id": 601}},
+        sessions=[{"kernelId": 601, "kernelRunId": 4004, "type": "INTERACTIVE", "title": "nb-w"}],
+        total_count=1,
+    )
+    monkeypatch.setattr("rnt.auth.lifecycle._make_control", lambda c, rpc=None: fake_cp)
+    monkeypatch.setattr(KaggleKernel, "from_url", staticmethod(lambda pb: _FakeKernel(pb, kernel_id="k-w")))
+
+    # Sleep quickly in test so polling exercises bounded monotonic deadline immediately
+    import rnt.auth.lifecycle as life_mod
+    monkeypatch.setattr(life_mod.time, "sleep", lambda _s: None)
+
+    states = iter(["busy", "busy", "idle"])
+    monkeypatch.setattr(
+        KaggleKernel,
+        "probe_kernel_state",
+        classmethod(lambda cls, pb, kid=None, **kw: {"state": next(states, "idle"), "kernel_id": "k-w", "source": "proxy_rest"}),
+    )
+
+    monkeypatch.chdir(proj)
+    runner = CliRunner()
+    res_ok = runner.invoke(cli_main.cli, ["--json", "up", "--setup", "--wait", "2"])
+    assert res_ok.exit_code == EXIT.OK, res_ok.output
+    data_ok = json.loads(res_ok.stdout)["data"]
+    assert data_ok["setup_ran"] is True
+
+    # Transitions starting -> idle without --setup also work cleanly with --wait
+    states2 = iter(["starting", "idle"])
+    monkeypatch.setattr(
+        KaggleKernel,
+        "probe_kernel_state",
+        classmethod(lambda cls, pb, kid=None, **kw: {"state": next(states2, "idle"), "kernel_id": "k-w", "source": "proxy_rest"}),
+    )
+    res_start = runner.invoke(cli_main.cli, ["--json", "up", "--wait", "2"])
+    assert res_start.exit_code == EXIT.OK, res_start.output
+
+    # When wait expires while kernel remains busy for --setup, exit CONFLICT cleanly
+    monkeypatch.setattr(
+        KaggleKernel,
+        "probe_kernel_state",
+        classmethod(lambda cls, pb, kid=None, **kw: {"state": "busy", "kernel_id": "k-w", "source": "proxy_rest"}),
+    )
+    res_busy = runner.invoke(cli_main.cli, ["--json", "up", "--setup", "--wait", "0.01"])
+    assert res_busy.exit_code == EXIT.CONFLICT
+    assert json.loads(res_busy.stdout)["error"]["reason"] == "kernel_busy_for_setup"

@@ -41,9 +41,9 @@ class ProjectConfig:
     autoreload: bool = False
 
     @classmethod
-    def load(cls, project_dir: Path) -> ProjectConfig:
+    def load(cls, project_dir: Path | str) -> ProjectConfig:
         """Load config from rnt.toml in the given directory."""
-        config_path = project_dir / "rnt.toml"
+        config_path = Path(project_dir) / "rnt.toml"
         if not config_path.is_file():
             logger.debug("No rnt.toml found, using defaults")
             return cls()
@@ -99,9 +99,10 @@ autoreload = false
 '''
 
 
-def init_config(project_dir: Path, name: str = "", *, notebook_url: str | None = None) -> Path:
+def init_config(project_dir: Path | str, name: str = "", *, notebook_url: str | None = None) -> Path:
     """Create a default rnt.toml in the project directory without overwriting existing config."""
-    config_path = project_dir / "rnt.toml"
+    root = Path(project_dir)
+    config_path = root / "rnt.toml"
     if config_path.exists():
         return config_path
 
@@ -112,7 +113,7 @@ def init_config(project_dir: Path, name: str = "", *, notebook_url: str | None =
         ref = parse_notebook_url(notebook_url)
         notebook_line = f'notebook_url = "{ref.canonical_url}"\n'
 
-    project_name = name or project_dir.name
+    project_name = name or root.name
     config_path.write_text(
         _DEFAULT_RNT_TOML.format(name=project_name, notebook_line=notebook_line),
         encoding="utf-8",

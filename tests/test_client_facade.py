@@ -188,3 +188,59 @@ def test_context_manager_closes(tmp_path):
     with Rnt(control=cp):
         pass
     assert closed["v"] is True
+
+
+def test_sdk_str_project_dir_and_search_page_contract(tmp_path, monkeypatch):
+    from pathlib import Path
+    from rnt.config import ProjectConfig, init_config
+    from rnt.kaggle.models import SearchPage, SessionList
+    from rnt.session import InteractiveSession
+    from tests.conftest import FakeKernel
+    import rnt.auth.credentials as creds_mod
+    import rnt.kernel.connection as conn_mod
+
+    cfg_dir = tmp_path / "cfg"
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    monkeypatch.setattr(creds_mod, "_CONFIG_DIR", cfg_dir)
+    monkeypatch.setenv("RNT_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.chdir(proj)
+
+    toml_path = init_config(".", "demo")
+    assert toml_path == Path("rnt.toml")
+    cfg = ProjectConfig.load(".")
+    assert cfg.name == "demo"
+
+    r = _rnt(
+        tmp_path,
+        {
+            f"{_KS}/ListKernelSessions": {"sessions": [], "quotaLimits": {"gpuInteractive": 1}},
+            f"{_DS}/SearchDatasets": {
+                "datasetList": {
+                    "totalResults": 1,
+                    "items": [
+                        {
+                            "datasetUrl": "/datasets/o/s",
+                            "datasource": {"title": "T", "datasetId": 1, "currentDatasetVersionId": 2},
+                        }
+                    ],
+                },
+                "hasMore": False,
+            },
+        },
+    )
+
+    rep = r.status(project_dir=".", local_only=True)
+    assert rep.local.project_root is not None
+    assert isinstance(r.sessions.list(), SessionList)
+    assert r.sessions.status(55) == "inactive"
+    page = r.inputs.search_page("titanic", page=1)
+    assert isinstance(page, SearchPage) and len(page.items) == 1 and page.has_more is False
+
+    fk = FakeKernel()
+    monkeypatch.setattr(conn_mod.KaggleKernel, "from_url", staticmethod(lambda _u: fk))
+    sess_direct = InteractiveSession(fk, cfg, ".")
+    assert sess_direct.project_dir == proj.resolve()
+    sess = r.connect("https://kkb-production.jupyter-proxy.kaggle.net/k/370/JWE_TOK/proxy", project_dir=".")
+    assert sess.project_dir == proj.resolve()
+    sess.disconnect()

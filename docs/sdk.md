@@ -10,14 +10,15 @@ from rnt import Rnt
 with Rnt() as rnt:                         # context-managed; NullHandler logging only
     me = rnt.whoami()                      # UserProfile via GetCurrentUser
     auth_fact = rnt.auth_status()          # WebAuthFact (or local_only=True)
-    status = rnt.status(project_dir=".")   # 4-fact ProjectStatusReport
+    status = rnt.status(project_dir=".")   # 4-fact ProjectStatusReport (accepts str | Path | None)
     q = rnt.quota()                        # QuotaStats
-    inv = rnt.sessions.status()            # read-only SessionList (checks is_complete)
+    inv = rnt.sessions.list()              # read-only SessionList (checks is_complete)
+    state = rnt.sessions.status(kernel_id) # 'running' | 'inactive' | 'unknown'
     for s in rnt.sessions.active():        # list[SessionInfo]
         print(s.run_id, s.title)
 
     hits = rnt.inputs.search("titanic", limit=5)      # list[DatasetHit]
-    page = rnt.inputs.search_page("titanic", page=1)  # SearchPage(hits, total_results, has_more)
+    page = rnt.inputs.search_page("titanic", page=1)  # SearchPage(items, page, total_results, has_more)
     rnt.inputs.attach(run_id, "owner/slug")           # locked, preserves pins & live internet
     rnt.inputs.attach_batch(run_id, ["a/b", "c/d"])   # single UpdateKernelSession
     rnt.inputs.detach(run_id, "mount-slug")
@@ -56,6 +57,7 @@ Low-level escape hatch: `rnt.control` (`ControlPlane`).
 - **Authoritative live source mutations:** Dataset attach/detach resolve all refs before opening a per-target lock (`_sources.source_operation_lock`), read authoritative `GetKernelSessionDataSources` + live `ListKernelSessions` (`isInternetEnabled`), fail closed on unrecognized source schemas (`DataSourceSeedError`), submit one `UpdateKernelSession` preserving active `isInternetEnabled`, and verify via read-back.
 - **Zero hidden browser launches:** Neither `ControlPlane`, `ResilientRPC`, nor `Rnt` launches Playwright on `401` or Cloudflare challenges. Interactive sign-in happens solely through explicit `rnt.auth.auth_login()` / `rnt auth login`.
 - **Logging isolation:** `rnt` attaches only `logging.NullHandler()` and never calls `logging.basicConfig()` or alters host logger configuration.
+- **Path & string compatibility:** Public `project_dir` parameters on `Rnt.status()`, `Rnt.bind_project()`, `Rnt.connect()`, `InteractiveSession.connect()`, and `ProjectConfig` accept both `str` and `pathlib.Path`.
 - **Zero bootstrap by default:** `InteractiveSession.connect(..., bootstrap=False)` and `rnt.connect(..., bootstrap=False)` run zero setup/user code on reconnect. Call `session.run_bootstrap()` (or pass `bootstrap=True`) explicitly when intended.
 - **Strict hardware resolution:** `rnt.resolve_accelerator(name)` rejects invalid accelerator names with `ValueError`.
 
@@ -70,4 +72,4 @@ One import site for every catchable exception (with sanitized strings and **no**
 
 ## Models (`rnt.kaggle.models` & `rnt.artifacts`)
 
-`UserProfile`, `QuotaStats`/`AcceleratorQuota` (`present`), `SessionList`/`SessionInfo` (`total_count`, `is_complete`, `incomplete_reason`), `QuotaLimits`, `DatasetInfo`, `DatasetHit`, `SearchPage`, `KernelVersion`, `OutputFile`, `OutputListPage`, `DockerImageInfo` (`date_created`, `selectable`), plus `ArtifactItem`, `PullPlan`, `PullResult`, `SkippedArtifact`. Each control model `.raw` carries the untyped API payload; the facade and `--json` CLI strip `.raw` and sensitive credentials automatically.
+`UserProfile`, `QuotaStats`/`AcceleratorQuota` (`present`), `SessionList`/`SessionInfo` (`total_count`, `is_complete`, `incomplete_reason`), `QuotaLimits`, `DatasetInfo`, `DatasetHit`, `SearchPage`, `KernelVersion`, `OutputFile`, `OutputListPage`, `DockerImageInfo` (`date_created`, `selectable`), plus `ArtifactItem`, `PullPlan`, `PullResult`, `SkippedArtifact`. Each control model `.raw` retains the raw API payload in Python for inspection; `--json` CLI serialization (`rnt.cli._io.jsonable`) strips `.raw` and sensitive keys automatically, and credential/route dataclasses (`KaggleSession`, `CachedRoute`, `ScopedCookie`, `WebAuthSnapshot`) redact secrets across `repr()`, `str()`, `to_public_dict()`, and `dataclasses.asdict()`.

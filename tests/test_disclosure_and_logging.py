@@ -42,10 +42,23 @@ def test_dataclasses_repr_asdict_and_errors_never_leak_secrets():
 
     ck = ScopedCookie(name="cf_clearance", value=MARK_COOKIE, domain=".kaggle.com")
     assert MARK_COOKIE not in repr(ck)
+    assert MARK_COOKIE not in json.dumps(dataclasses.asdict(ck))
+    assert ck.value == MARK_COOKIE
 
-    snap = WebAuthSnapshot(generation="g1", cookies=(ck,), user_agent="UA", harvested_at=time.time())
+    snap = WebAuthSnapshot(
+        generation="g1",
+        cookies=(ck,),
+        user_agent="UA",
+        harvested_at=time.time(),
+        explicit_xsrf=MARK_XSRF,
+    )
     assert MARK_COOKIE not in repr(snap)
+    assert MARK_XSRF not in repr(snap)
+    assert MARK_COOKIE not in json.dumps(dataclasses.asdict(snap))
+    assert MARK_XSRF not in json.dumps(dataclasses.asdict(snap))
     assert MARK_COOKIE not in json.dumps(snap.to_public_dict())
+    assert MARK_XSRF not in json.dumps(snap.to_public_dict())
+    assert snap.explicit_xsrf == MARK_XSRF
 
     rt = CachedRoute(
         project_root="/tmp/p",

@@ -88,13 +88,13 @@ class InteractiveSession:
         self,
         kernel: KaggleKernel,
         config: ProjectConfig,
-        project_dir: Path,
+        project_dir: Path | str,
         *,
         run_id: str | None = None,
     ) -> None:
         self.kernel = kernel
         self.config = config
-        self.project_dir = project_dir.resolve()
+        self.project_dir = Path(project_dir).resolve()
         self.run_id = run_id
         self._creds = CredentialStore()
         self._exec_lock = threading.Lock()
@@ -132,7 +132,7 @@ class InteractiveSession:
         self._puller = ArtifactPuller(
             kernel,
             remote_output_root=config.remote_output_dir,
-            local_output_dir=(project_dir / config.output_dir).resolve(),
+            local_output_dir=(self.project_dir / config.output_dir).resolve(),
             run_id=run_id,
             sync_root=sync_root,
             remote_sync_roots=(config.remote_root,),
@@ -146,7 +146,7 @@ class InteractiveSession:
         cls,
         url: str,
         *,
-        project_dir: Path | None = None,
+        project_dir: Path | str | None = None,
         on_output: Callable[[str, str], None] | None = None,
         bootstrap: bool = False,
     ) -> InteractiveSession:
@@ -162,8 +162,9 @@ class InteractiveSession:
         Returns:
             A connected InteractiveSession, ready for use.
         """
-        project_dir = (project_dir or Path.cwd()).resolve()
-        config = ProjectConfig.load(project_dir)
+        raw_dir = Path(project_dir) if (project_dir is not None and project_dir != "") else Path.cwd()
+        resolved_dir = raw_dir.resolve()
+        config = ProjectConfig.load(resolved_dir)
 
         # Parse and validate URL
         session_info = KaggleSession.from_url(url)
@@ -180,13 +181,13 @@ class InteractiveSession:
             if "project_root" in inspect.signature(creds.save_session).parameters:
                 creds.save_session(
                     session_info,
-                    project_root=project_dir,
+                    project_root=resolved_dir,
                     kernel_id=kernel.kernel_id,
                 )
             else:
                 creds.save_session(session_info)
 
-            session = cls(kernel, config, project_dir, run_id=session_info.run_id)
+            session = cls(kernel, config, resolved_dir, run_id=session_info.run_id)
 
             # Run bootstrap ONLY when explicitly requested.
             if bootstrap:

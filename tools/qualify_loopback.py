@@ -3,6 +3,8 @@
 Requires websockets 15, ipykernel and jupyter_client. Only accepts this process's
 one connection on a random loopback port with a private path. No Kaggle access.
 """
+from __future__ import annotations
+
 import asyncio
 import json
 import os

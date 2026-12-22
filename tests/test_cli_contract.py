@@ -630,6 +630,26 @@ def test_down_all_partial_auth_unknown_and_cleanup_failures_atomic_json(tmp_path
         assert env["error"]["reason"] == exp_reason
         assert env["data"]["cancelled"] == [101]
 
+    # Empty down --all retains full consistent bulk keys
+    class _EmptyCP:
+        def list_sessions(self):
+            return SessionList(sessions=[], limits=QuotaLimits(), total_count=0)
+
+    monkeypatch.setattr(ctl_mod, "_control", lambda: _EmptyCP())
+    r_empty = runner.invoke(cli, ["--json", "down", "--all", "--yes"])
+    assert r_empty.exit_code == 0, r_empty.output
+    env_empty = _parse_single_json_stdout(r_empty)
+    assert env_empty["ok"] is True
+    assert env_empty["data"] == {
+        "cancelled": [],
+        "failed": {},
+        "unattempted": [],
+        "reconciled": None,
+        "cleanup_failures": {},
+        "auth_lost": False,
+        "outcome_unknown": False,
+    }
+
 
 def test_status_precedence_disconnect_guard_sync_reasons_and_double_emit_safety(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)

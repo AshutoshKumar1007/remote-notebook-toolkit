@@ -114,7 +114,7 @@ class Rnt:
 
         return check_web_auth(local_only=local_only, rpc=self.control.rpc)
 
-    def status(self, *, project_dir: Path | None = None, local_only: bool = False):
+    def status(self, *, project_dir: Path | str | None = None, local_only: bool = False):
         """Return separated local, web, target, and setup status facts."""
         from rnt.auth.lifecycle import status_report
 
@@ -124,7 +124,7 @@ class Rnt:
         self,
         notebook_url: str,
         *,
-        project_dir: Path | None = None,
+        project_dir: Path | str | None = None,
         rebind: bool = False,
         accelerator: str | None = None,
     ):
@@ -150,7 +150,7 @@ class Rnt:
         return self._safe(lambda: self.control.resolve_kernel(username, slug))
 
     # ── data plane ───────────────────────────────────────────
-    def connect(self, url: str, *, project_dir: Path | None = None,
+    def connect(self, url: str, *, project_dir: Path | str | None = None,
                 on_output: Callable[[str, str], None] | None = None,
                 bootstrap: bool = False):
         """Attach to a running kernel's WebSocket and return an

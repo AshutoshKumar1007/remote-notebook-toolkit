@@ -15,6 +15,7 @@ Design contract (Plan 07 §3–4D / Doc 08):
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,12 +197,13 @@ def resolve_config_dir(config_dir: Path | None = None) -> Path:
 
 
 def resolve_project_root(
-    project_dir: Path | None = None,
+    project_dir: Path | str | None = None,
     *,
     require_toml: bool = False,
 ) -> Path:
     """Resolve the nearest ancestor directory containing ``rnt.toml``."""
-    base = (project_dir or Path.cwd()).resolve(strict=False)
+    raw = Path(project_dir) if (project_dir is not None and project_dir != "") else Path.cwd()
+    base = raw.resolve(strict=False)
     for candidate in (base, *base.parents):
         if (candidate / "rnt.toml").is_file():
             return candidate
@@ -370,7 +372,7 @@ def check_web_auth(
 
 def bind_project_notebook(
     *,
-    project_dir: Path | None = None,
+    project_dir: Path | str | None = None,
     notebook_url: str,
     rebind: bool = False,
     accelerator: str | None = None,
@@ -432,7 +434,7 @@ def bind_project_notebook(
 
 def unbind_project_notebook(
     *,
-    project_dir: Path | None = None,
+    project_dir: Path | str | None = None,
     config_dir: Path | None = None,
 ) -> ProjectBinding | None:
     """Clear local project binding + cached route cleanly without cancelling remote compute."""
@@ -443,7 +445,7 @@ def unbind_project_notebook(
 
 def status_report(
     *,
-    project_dir: Path | None = None,
+    project_dir: Path | str | None = None,
     config_dir: Path | None = None,
     local_only: bool = False,
     attached_session: Any = None,
@@ -467,7 +469,7 @@ def status_report(
         attached_session is not None
         and getattr(attached_session, "connected", False)
         and getattr(attached_session, "project_dir", None) is not None
-        and attached_session.project_dir.resolve() == project_root.resolve()
+        and Path(attached_session.project_dir).resolve() == project_root.resolve()
     )
     if attached_matches:
         st = attached_session.status()
@@ -635,7 +637,7 @@ class ReconnectResult:
 
 def reconnect_project(
     *,
-    project_dir: Path | None = None,
+    project_dir: Path | str | None = None,
     notebook_url: str | None = None,
     rebind: bool = False,
     start: bool = False,
@@ -648,6 +650,15 @@ def reconnect_project(
 ) -> ReconnectResult:
     """Resolve bound project notebook and safely reconnect WITHOUT executing bootstrap code."""
     from rnt.session import InteractiveSession
+
+    if isinstance(wait, bool) or not isinstance(wait, (int, float)) or not math.isfinite(float(wait)) or float(wait) < 0:
+        raise LifecycleError(
+            "usage",
+            "Invalid `wait`: expected a finite non-negative number of seconds.",
+            reason="invalid_option",
+            code=2,
+        )
+    wait_s = float(wait)
 
     cfg = resolve_config_dir(config_dir)
     project_root = resolve_project_root(project_dir, require_toml=True)
@@ -706,8 +717,25 @@ def reconnect_project(
     )
 
     if route is not None:
-        probe = KaggleKernel.probe_kernel_state(route.proxy_url, route.kernel_id, timeout=3.0)
-        p_state = str(probe.get("state") or "unknown")
+        deadline = time.monotonic() + wait_s
+
+        def _probe_once(timeout_cap: float) -> str:
+            probe = KaggleKernel.probe_kernel_state(route.proxy_url, route.kernel_id, timeout=timeout_cap)
+            return str(probe.get("state") or "unknown")
+
+        p_state = _probe_once(3.0)
+        while wait_s > 0 and (p_state == "starting" or (setup and p_state == "busy")):
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                break
+            time.sleep(min(0.5, rem))
+            rem_after = deadline - time.monotonic()
+            if rem_after <= 0:
+                # One final readiness observation after waiting
+                p_state = _probe_once(1.0)
+                break
+            p_state = _probe_once(max(0.5, min(3.0, rem_after)))
+
         if p_state in ("idle", "busy", "starting"):
             mgmt_verified: bool | None = None
             cp = _make_control(cfg, rpc=rpc)
@@ -867,7 +895,7 @@ def reconnect_project(
 def attach_proxy_url(
     url: str,
     *,
-    project_dir: Path | None = None,
+    project_dir: Path | str | None = None,
     config_dir: Path | None = None,
     setup: bool = False,
     on_output: Callable[[str, str], None] | None = None,

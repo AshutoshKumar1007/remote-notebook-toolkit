@@ -19,6 +19,7 @@ Design contract (Audit 06 / Plan 07 §4A / Doc 08):
 from __future__ import annotations
 
 import copy
+import hmac
 import json
 import logging
 import os
@@ -116,18 +117,71 @@ class BindingConflictError(StateStoreError):
 # Immutable typed models used across transport, auth, and CLI/SDK
 # ---------------------------------------------------------------------------
 
-@dataclass(frozen=True, repr=False)
+@dataclass(frozen=True, init=False, repr=False)
 class ScopedCookie:
-    """Single browser cookie retaining domain, path, transport flags, and expiry."""
+    """Single browser cookie retaining domain, path, transport flags, and expiry.
+
+    ``value`` is stored outside dataclass fields so ``repr()``, ``str()``,
+    and ``dataclasses.asdict()`` cannot expose cookie secrets.
+    """
 
     name: str
-    value: str
     domain: str
     path: str = "/"
     secure: bool = True
     http_only: bool = False
     expires: float | None = None
     same_site: str | None = None
+
+    def __init__(
+        self,
+        name: str,
+        value: str,
+        domain: str,
+        path: str = "/",
+        secure: bool = True,
+        http_only: bool = False,
+        expires: float | None = None,
+        same_site: str | None = None,
+    ) -> None:
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "_value", value)
+        object.__setattr__(self, "domain", domain)
+        object.__setattr__(self, "path", path)
+        object.__setattr__(self, "secure", secure)
+        object.__setattr__(self, "http_only", http_only)
+        object.__setattr__(self, "expires", expires)
+        object.__setattr__(self, "same_site", same_site)
+
+    @property
+    def value(self) -> str:
+        return object.__getattribute__(self, "_value")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ScopedCookie):
+            return NotImplemented
+        return (
+            self.name == other.name
+            and hmac.compare_digest(self.value, other.value)
+            and self.domain == other.domain
+            and self.path == other.path
+            and self.secure == other.secure
+            and self.http_only == other.http_only
+            and self.expires == other.expires
+            and self.same_site == other.same_site
+        )
+
+    def __hash__(self) -> int:
+        return hash((
+            self.name,
+            self.value,
+            self.domain,
+            self.path,
+            self.secure,
+            self.http_only,
+            self.expires,
+            self.same_site,
+        ))
 
     def __repr__(self) -> str:
         return (
@@ -181,15 +235,56 @@ class ScopedCookie:
         )
 
 
-@dataclass(frozen=True, repr=False)
+@dataclass(frozen=True, init=False, repr=False)
 class WebAuthSnapshot:
-    """Immutable point-in-time snapshot for one HTTP client or validation candidate."""
+    """Immutable point-in-time snapshot for one HTTP client or validation candidate.
+
+    ``explicit_xsrf`` stays outside dataclass fields and nested ``cookies`` redact
+    ``value``, so ``dataclasses.asdict()`` leaks neither cookie nor XSRF secrets.
+    """
 
     generation: str
     cookies: tuple[ScopedCookie, ...]
     user_agent: str
     harvested_at: float
-    explicit_xsrf: str | None = None
+
+    def __init__(
+        self,
+        generation: str,
+        cookies: tuple[ScopedCookie, ...],
+        user_agent: str,
+        harvested_at: float,
+        explicit_xsrf: str | None = None,
+    ) -> None:
+        object.__setattr__(self, "generation", generation)
+        object.__setattr__(self, "cookies", tuple(cookies))
+        object.__setattr__(self, "user_agent", user_agent)
+        object.__setattr__(self, "harvested_at", harvested_at)
+        object.__setattr__(self, "_explicit_xsrf", explicit_xsrf)
+
+    @property
+    def explicit_xsrf(self) -> str | None:
+        return object.__getattribute__(self, "_explicit_xsrf")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, WebAuthSnapshot):
+            return NotImplemented
+        a_xsrf = self.explicit_xsrf
+        b_xsrf = other.explicit_xsrf
+        if isinstance(a_xsrf, str) and isinstance(b_xsrf, str):
+            xsrf_eq = hmac.compare_digest(a_xsrf, b_xsrf)
+        else:
+            xsrf_eq = a_xsrf == b_xsrf
+        return (
+            self.generation == other.generation
+            and self.cookies == other.cookies
+            and self.user_agent == other.user_agent
+            and self.harvested_at == other.harvested_at
+            and xsrf_eq
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.generation, self.cookies, self.user_agent, self.harvested_at, self.explicit_xsrf))
 
     def __repr__(self) -> str:
         return (

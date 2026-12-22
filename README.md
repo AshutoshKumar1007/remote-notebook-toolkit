@@ -29,21 +29,22 @@ rnt auth login
 # 2. Initialize your local project and bind to an existing Kaggle notebook
 cd my-project
 rnt init
+# First bind returns exit 3 if the notebook is currently inactive on Kaggle; start it in Kaggle Web first
 rnt up --notebook-url https://www.kaggle.com/code/<owner>/<slug>
 
-# 3. Attach with the VS Code Compatible proxy URL (when starting manually in Kaggle UI)
+# 3. Attach with the VS Code Compatible proxy URL (after starting session in Kaggle UI)
 rnt connect --url-stdin
 
 # 4. Daily local-first dev loop (subsequent reconnects run zero setup code)
-rnt up                      # reconnect passively to your project's active session
-rnt sync --dry-run          # preview files under the 20 MiB source tree cap
-rnt exec --sync "train()"   # publish, verify, check runtime, execute once
-rnt status                  # non-interrupting status (local, web, target, setup)
-rnt output ls --live        # list live /kaggle/working artifacts (out-of-band HTTP)
-rnt pull "*.pt" --dry-run   # preview artifact plan, budgets, and conflicts
-rnt pull "*.csv"            # verified pull (HTTP proxy streaming or framed WS fallback)
-rnt disconnect              # close local socket (keeps remote kernel running)
-rnt down                    # explicitly terminate this project's bound container
+rnt up                                  # reconnect passively to your project's active session
+rnt sync --dry-run                      # preview files under the 20 MiB source tree cap
+rnt exec --sync "print(1 + 1)"          # publish, verify runtime, execute once (or `--call pkg.mod:fn`)
+rnt status                              # non-interrupting status (local, web, target, setup)
+rnt output ls --live                    # list live /kaggle/working artifacts (out-of-band HTTP)
+rnt pull "*.pt" --dry-run               # preview artifact plan, budgets, and conflicts
+rnt pull "*.csv"                        # verified pull (HTTP proxy streaming or framed WS fallback)
+rnt disconnect                          # close local socket (keeps remote kernel running)
+rnt down                                # explicitly terminate this project's bound container
 ```
 
 ## Architecture

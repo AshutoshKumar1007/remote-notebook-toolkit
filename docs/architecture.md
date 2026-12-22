@@ -1,4 +1,4 @@
-# rnt — Architecture (`v0.4.0`: Stages 1–5 Complete — Sync V2, Auth, Kernel Bridge, Control Plane & Artifacts)
+# rnt — Architecture (`v0.4.0`: Stages 1–6 Complete — Sync V2, Auth, Kernel Bridge, Control Plane, Artifacts & Public Contract)
 
 A standalone, local-first Python SDK and CLI toolkit that connects local development
 workflows to remote Kaggle kernels with strict state isolation, secret safety, and
@@ -7,7 +7,7 @@ verified synchronization.
 ```
           ┌────────────────────────── public surface ──────────────────────────┐
           │   rnt.Rnt (facade)          rnt CLI (--json)         rnt.errors    │
-          │   4-fact status / whoami    JSON envelope + exit 0-7  typed errors │
+          │   4-fact status / whoami    JSON envelope + exit 0-7/130 · typed errors │
           │   NullHandler() only        redacted stderr handler   no .body leak│
           └───────────────┬──────────────────────┬─────────────────────────────┘
                           │                      │
@@ -18,8 +18,8 @@ verified synchronization.
    │   private_state.json │ rpc.py (single HTTP) │   single-reader WS demux     │
    │   ACL/mode + OS lock │   immutable snapshot │ sync/ (Frozen V2)            │
    │   project bindings   │   classifier matrix  │   20 MiB cap, _RNT_PENDING   │
-   │ lifecycle.py         │ models.py / state.py │ artifacts/pull.py            │
-   │ launcher.py (auth)   │ registry.py (26 RPC) │                              │
+   │ lifecycle.py         │ models.py / state.py │ artifacts/{plan,dest,pull}   │
+   │ launcher.py (auth)   │ registry.py (27 RPC) │   30 MiB HTTP / 25 MiB WS    │
    └──────────────────────┴──────────────────────┴──────────────────────────────┘
 ```
 
@@ -35,7 +35,7 @@ verified synchronization.
   typed facts. Enforces zero-code reconnect (`bootstrap=False`), project isolation, passive busy
   attachment, and safe shutdown verification.
 - `launcher.py`: Explicit Chromium sign-in (`rnt auth login` -> `/account/login`), serialized by
-  `.browser.lock`, validated through live `KaggleRPC.get_current_user()` before commit. Automated
+  `.browser.lock`, validated through live `ControlPlane.get_current_user()` (via `KaggleRPC`) before commit. Automated
   container start (`rnt up --start`) remains gated until live start evidence is collected.
 See [`auth.md`](auth.md) for the complete Stage 2 architecture & invariants.
 
@@ -75,8 +75,8 @@ See [`kernel.md`](kernel.md) for the complete Stage 3 wire protocol and executio
 - SDK installs only `logging.NullHandler()` (`rnt/__init__.py`); CLI attaches a single idempotent
   `RedactingFilter` + `RedactingFormatter` stderr stream handler.
 - Secret carriers (`proxy_url`, `jwe_token`, `xsrf_token`, cookies) are stripped across `repr()`,
-  `dataclasses.asdict()`, public exceptions, URL errors, probe errors, and default `rnt url` output
-  (use `rnt url --reveal` explicitly).
+  `dataclasses.asdict()`, CLI `jsonable()`, public exceptions, URL errors, probe errors, and default
+  `rnt url` output (use `rnt url --reveal` explicitly).
 
 **Standalone Release Boundary.**
 - Editor integrations (such as VS Code extensions) live independently outside `rnt v0.4.0` and

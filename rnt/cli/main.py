@@ -116,7 +116,7 @@ def _get_session(project_dir: Path | None = None, *, bootstrap: bool = False):
     root = resolve_project_root(project_dir, require_toml=False)
     cur_scope = _current_scope()
     if _session is not None and _session.connected:
-        if _session.project_dir.resolve() == root.resolve() and _session_scope == cur_scope:
+        if Path(_session.project_dir).resolve() == root.resolve() and _session_scope == cur_scope:
             return _session
         _session.disconnect()
         _session = None
@@ -349,7 +349,7 @@ def up(
                 raise CliError("usage", "`--unbind` cannot be combined with bind/connect options.", EXIT.USAGE)
             root = resolve_project_root(project_dir, require_toml=False)
             removed = unbind_project_notebook(project_dir=root)
-            if _session is not None and _session.project_dir.resolve() == root.resolve():
+            if _session is not None and Path(_session.project_dir).resolve() == root.resolve():
                 _session.disconnect()
                 _session = None
                 _session_scope = None

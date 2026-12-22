@@ -27,6 +27,7 @@ same single-envelope JSON contract when machine mode is active.
 | `rnt disconnect` | Close local WebSocket (container keeps running) | `--forget`, `--project-dir` |
 
 Notes on `rnt up`:
+- `--wait N` polls `/api/kernels` (bounded by `N` seconds) when a cached kernel reports `starting` (or `busy` while awaiting `idle` for `--setup`); it does not poll unreachable routes or confirmed `inactive` sessions.
 - Automated start (`--start`) checks capacity limits cleanly and currently directs manual session start in Kaggle Web until live provisioning correlation is verified.
 - Legacy flags `--force-new`, `--teardown-orphans`, and `--headful` are retired/deprecated and return explicit migration instructions (`EXIT.USAGE`).
 - `--accelerator` validates strictly against: `gpu`/`t4`, `gpu_t4`, `t4_highmem`, `p100`, `a100`, `h100`, `l4`, `tpu`/`tpu_v2`/`tpu_v3`/`tpu_v5e`, `cpu`/`none`.
@@ -87,13 +88,15 @@ rnt --json down --run-id 370 --yes ; echo $?
 Existing Stage 1–5 field casings are preserved in `schema_version: 1`:
 - **`status`:** `local`, `web`, `target`, `setup`, `failures` (precedence: `local > conflict > auth > remote > not_connected`)
 - **`auth status`:** `checked`, `ready`, `reason`, `account`, `quota_gpu_remaining_h`, `quota_gpu_total_h`, `refresh_time`, `observation_source`, `observed_at`
-- **`top` / `ps`:** `quota`, `sessions` (`kernel_id`, `run_id`, `type`, `title`), `limits`, `complete`, optional `incomplete_reason`
-- **`down --all`:** `cancelled`, `failed`, `unattempted`, `reconciled`, `cleanup_failures`, `auth_lost`, `outcome_unknown`
+- **`top`:** `quota`, `sessions` (`kernel_id`, `run_id`, `type`, `title`), `limits`, `complete`, optional `incomplete_reason`
+- **`ps`:** `sessions` (`kernel_id`, `run_id`, `type`, `title`), `complete`, optional `incomplete_reason`
+- **`down --all`:** `cancelled`, `failed`, `unattempted`, `reconciled`, `cleanup_failures`, `auth_lost`, `outcome_unknown` (same schema on empty and non-empty sweeps)
 - **`input search`:** `query`, `page`, `totalResults`, `hasMore`, `clientTruncated`, `results` (`ref`, `title`, `owner`, `total_bytes`, `file_count`, `dataset_id`, `version_id`)
 - **`versions`:** `kernelId`, `versions` (`version_number`, `version_name`, `version_type`, `status`, `run_seconds`)
 - **`output ls`:** `run_id`, `source` (`live_http` | `live_ws` | `control_plane_persisted`), `complete`, `files` (`path`, `size`, `url`, `file_type`, `last_modified`)
 - **`session show`:** `kernelId`, `slug`, `mostRecentRunId`, `dockerImagePinningType`, `originalDockerImageId`, `activeRuns`, `inventoryComplete`, `draftIncluded`, `accelerator`, `isGpuEnabled`, `isInternetEnabled`, `dockerImageVersionId`, `language`
-- **`sync` / `sync-status`:** `ok`, `summary`, `revision`, `sync_id`, `remote_epoch`, `files_synced`, `files_deleted`, `bytes_sent`, `publication`, `activation`
+- **`sync`:** `ok`, `summary`, `revision`, `sync_id`, `remote_epoch`, `files_synced`, `files_deleted`, `bytes_sent`, `publication`, `activation` (`--dry-run` returns `SyncPlan`: `revision`, `remote_root`, `target_run_id`, `baseline_run_id`, `baseline_epoch`, `summary`, `added`, `modified`, `deleted`, `estimated_bytes`, `will_chunk`, `skipped_oversized`, `skipped_symlinks`, `warnings`)
+- **`sync-status`:** `target_run_id`, `kernel_id`, `remote_root`, `execution_state`, `observed_at`, `observation_source`, `local_rev`, `local_dirty`, `local_summary`, `added`, `modified`, `deleted`, `last_synced_rev`, `last_sync_id`, `remote_epoch`, `baseline_run_id`, `target_mismatch`, `journal_pending`, `skipped_oversized`, `observation_error`
 - **`exec`:** `success`, `status`, `complete`, `execution_count`, `stdout`, `stderr`, `outputs`, `error`, `truncated`, `dropped_events`, `dropped_bytes` (plus `sync` under `--sync`)
 - **`pull`:** `files`, `count`, `source`, `run_id`, `remote_root`, `dest_dir`, `matched`, `written`, `unchanged`, `skipped`, `excluded`, `failures`, `warnings`, `total_bytes`, `bytes_received`, `bytes_published`, `verification`, `symlink_visibility`, `complete`, `partial`, `dry_run`, `phase`, `reason`
 - **`url`:** metadata `{host, run_id, kernel_id, bound_mode, proxy_configured}` (`--reveal` emits `url` deliberately)

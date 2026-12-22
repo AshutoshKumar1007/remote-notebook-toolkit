@@ -72,7 +72,7 @@ Previously, state was fragmented across unsynchronized files (`auth.json`, `sess
 
 | Condition | Behavior | Rationale |
 |---|---|---|
-| Bound cached route responds cleanly on `/api/kernels` | Reconnect passively (`bootstrap=False`), save refreshed `kernel_id`, preserve runtime memory | Preserves preprocessing variables and running work; runs zero user code |
+| Bound cached route responds cleanly on `/api/kernels` | Reconnect passively (`bootstrap=False`), save refreshed `kernel_id`, preserve runtime memory (`--wait N` polls bounded `/api/kernels` while `starting`, or while `busy` awaiting `idle` for `--setup`) | Preserves preprocessing variables and running work; runs zero user code |
 | Kernel is `busy` (training) | Attach passively; refuse `--setup` with `EXIT.CONFLICT` | Prevents interrupting or corrupting in-progress training |
 | Web login lapsed while cached proxy responds | Reuse verified proxy route; mark `management_verified=False` with warning | Web expiry does not kill a working kernel channel |
 | Cached route missing / expired (`404`/timeout), active matching `run_id` exists in inventory | Report `proxy_recovery_required` (and `runtime_changed` if prior `run_id` differs); instruct `rnt connect --url-stdin` | Never creates a duplicate container or kills active work when a proxy URL expires |
@@ -110,7 +110,7 @@ Previously, state was fragmented across unsynchronized files (`auth.json`, `sess
 * `auth_login()` is the sole Playwright entrypoint (`DEFAULT_LOGIN_URL = "https://www.kaggle.com/account/login"` — no `/code/new` draft-creation side effects).
 * Pre-flight guards fail fast without orphaned browsers: missing Playwright dependency, active running `asyncio` loop, and sibling `.browser.lock` contention (`BrowserProfileBusyError`, without touching Chromium's internal `SingletonLock`).
 * Harvests full scoped cookies + actual `navigator.userAgent` into an in-memory candidate, verifies
-  identity through live `KaggleRPC.get_current_user()`, rejects guest sessions and unconfirmed account
+  identity through live `ControlPlane.get_current_user()` (via `KaggleRPC`), rejects guest sessions and unconfirmed account
   switches (`BindingConflictError` until explicit `rnt auth logout`), and commits atomically against
   the starting generation.
 * `parse_notebook_url` strictly accepts canonical `https://www.kaggle.com/code/<owner>/<slug>[/edit]`
@@ -128,7 +128,9 @@ Previously, state was fragmented across unsynchronized files (`auth.json`, `sess
 * **No secret storage or echoing:**
   - `RpcError` removes `.body` completely and stores only bounded sanitized reason/error codes.
   - `KaggleSession`, `WebAuthSnapshot`, `ScopedCookie`, `CachedRoute` redact tokens/URLs across
-    `repr()`, `str()`, `to_public_dict()`, and `dataclasses.asdict()`.
+    `repr()`, `str()`, and `dataclasses.asdict()` (`KaggleSession`, `WebAuthSnapshot`, and
+    `CachedRoute` expose safe `to_public_dict()` projections; `ScopedCookie` intentionally omits public
+    projection and raises `TypeError` in CLI `jsonable()` serialization).
   - `KaggleSession.from_url`, `parse_notebook_url`, `KaggleKernel.probe_kernel_state`, and
     `cli._io.guard()` strip control/ANSI chars and redact JWEs, encoded proxy query strings, XSRF
     tokens, Bearer headers, and cookies cleanly.

@@ -1,6 +1,6 @@
 # rnt — Master Tracker (repo mirror)
 
-**v0.4.0 — Standalone Production SDK + CLI Architecture Complete (Stages 1–5).**
+**v0.4.0 — Standalone Production SDK + CLI Architecture Complete (Stages 1–6).**
 
 - **M1–M3 (v0.3.0 baseline):** Audit & stabilize transfer safeguards, single-reader WS demux,
   25-endpoint RPC registry (`registry.py`), `rnt.Rnt` facade, CLI `--json` envelope.
@@ -23,7 +23,9 @@
   `isInternetEnabled`, read-only `session show`, live-verified `SearchDatasets` (`search` key), and
   restricted `diff`/`logs` reporting.
 - **Stage 5 — Artifact Retrieval, Output Inspection & Pull Budgets (`rnt/artifacts/`, `docs/cli.md`):**
-  Component POSIX globbing + synced `remote_root` / staging exclusions, `rnt pull --dry-run` & strict preflight budgets (`--allow-partial`), atomic staging + conflict/Windows-portability protection, qualified out-of-band proxy HTTP `/api/contents` & streaming `/files/` (`30 MiB`, busy-cell verified), isolated `_RNT_PULL_V2` WS fallback (`25 MiB`, no tar/leaked globals), and paginated `output ls` vs `--live` (`kumarshutosh`, `notebook8e4972390b`).
+  Conflict protection, qualified out-of-band proxy HTTP `/api/contents` & streaming `/files/` (`30 MiB`, busy-cell verified), isolated `_RNT_PULL_V2` WS fallback (`25 MiB`, no tar/leaked globals), and paginated `output ls` vs `--live` (`kumarshutosh`, `notebook8e4972390b`).
+- **Stage 6 — Frozen CLI JSON Contract, Serialization Hardening & Packaging (`docs/cli.md`, `rnt/cli/_io.py`):**
+  Uniform `schema_version: 1` JSON envelope (`command` + `command_path`), parser-aware `--json` placement, JSON `--version` / `--help` / pre-parse errors, deterministic `status` precedence (`local > conflict > auth > remote > missing > not_connected`), strict `jsonable()` nested `to_public_dict()` projection & secret stripping, cross-OS/interpreter CI matrix (Python 3.9–3.12 + minimum dependency floor), and decoupled IDE extension contract.
 
 See `audit/` and `docs/` for architecture specs and `rnt/kaggle/registry.py` for the canonical
 endpoint registry. Verify locally with `python -B -m pytest -v -rs -p no:cacheprovider`,

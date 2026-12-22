@@ -244,7 +244,19 @@ def down(all_: bool, run_id: int | None, yes: bool) -> None:
                 raise CliError("remote_error", "Incomplete session inventory; refusing bulk cancellation.", EXIT.REMOTE)
             targets = [s.run_id for s in sl.sessions if s.run_id is not None]
             if not targets:
-                emit(ctx, {"cancelled": [], "failed": {}, "unattempted": []}, "No active sessions to cancel.")
+                emit(
+                    ctx,
+                    {
+                        "cancelled": [],
+                        "failed": {},
+                        "unattempted": [],
+                        "reconciled": None,
+                        "cleanup_failures": {},
+                        "auth_lost": False,
+                        "outcome_unknown": False,
+                    },
+                    "No active sessions to cancel.",
+                )
                 return
             if not yes and not click.confirm(f"Cancel ALL {len(targets)} active session(s): {targets}?"):
                 emit(ctx, {"cancelled": []}, "Aborted.")
