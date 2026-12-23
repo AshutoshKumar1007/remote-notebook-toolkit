@@ -29,7 +29,7 @@ from rnt.auth._private_store import (
 from rnt.auth.credentials import CredentialStore, KaggleSession
 from rnt.auth.session_store import SessionStore
 from rnt.kaggle.state import DataSourceStore
-from tests.conftest import mkdir_private
+from tests.conftest import mkdir_private, write_private_text
 
 
 def _make_snapshot(generation: str = "g1", xsrf: str = "tok_1", *, expires: float | None = None) -> WebAuthSnapshot:
@@ -54,7 +54,7 @@ def test_corrupt_and_unsupported_version_never_overwritten(tmp_path: Path):
     state_file = cfg / "private_state.json"
 
     # Corrupt JSON preserved & rejected explicitly
-    state_file.write_text("{not valid json", encoding="utf-8")
+    write_private_text(state_file, "{not valid json")
     store = PrivateStateStore(cfg)
     with pytest.raises(StateCorruptError):
         store.load_state()
@@ -62,7 +62,7 @@ def test_corrupt_and_unsupported_version_never_overwritten(tmp_path: Path):
 
     # Unsupported future version preserved & never silently replaced
     future_payload = json.dumps({"version": 999, "generation": "x", "state_revision": 1})
-    state_file.write_text(future_payload, encoding="utf-8")
+    write_private_text(state_file, future_payload)
     with pytest.raises(StateVersionError):
         store.load_state()
     with pytest.raises(StateVersionError):
@@ -73,7 +73,7 @@ def test_corrupt_and_unsupported_version_never_overwritten(tmp_path: Path):
 def test_oversized_state_rejected(tmp_path: Path):
     cfg = mkdir_private(tmp_path / "cfg")
     state_file = cfg / "private_state.json"
-    state_file.write_text("{" + (" " * (MAX_STATE_BYTES + 64)) + "}", encoding="utf-8")
+    write_private_text(state_file, "{" + (" " * (MAX_STATE_BYTES + 64)) + "}")
     store = PrivateStateStore(cfg)
     with pytest.raises(StateCorruptError, match="maximum size"):
         store.load_state()

@@ -191,3 +191,12 @@ def mkdir_private(path: Path) -> Path:
     if sys.platform != "win32":
         os.chmod(path, 0o700)
     return path
+
+
+def write_private_text(path: Path, text: str) -> Path:
+    """Write text to a file restricted cleanly to 0o600 on POSIX."""
+    mkdir_private(path.parent)
+    path.write_text(text, encoding="utf-8")
+    if sys.platform != "win32":
+        os.chmod(path, 0o600)
+    return path
