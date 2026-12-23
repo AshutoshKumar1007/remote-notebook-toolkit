@@ -818,6 +818,9 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
         (["-vv", "--json", "status", "--local-only"], 0),
         (["--json", "commit", "--quick", "--message", "SECRET_ARG_CANARY"], 2),
         (["--json", "down", "--run-id", "0", "--yes"], 2),
+        (["--json", "exec", "--", "--json"], 3),
+        (["--json", "url"], 3),
+        (["--json", "pull", "--transport", "http"], 3),
     ):
         proc = _run(argv)
         assert proc.returncode == exp_rc, (argv, proc.stdout, proc.stderr)
@@ -827,5 +830,46 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
         assert parsed["schema_version"] == SCHEMA_VERSION
         if exp_rc != 0:
             assert parsed["ok"] is False and parsed["error"]["code"] == exp_rc
+            # D10: `error.reason` must always be a non-empty string per docs/cli.md
+            assert isinstance(parsed["error"].get("reason"), str) and parsed["error"]["reason"]
         else:
             assert parsed["ok"] is True
+
+    # D09: Closing stdout pipe consumer before process exit must never exit 120 or emit Tracebacks/finalizer errors
+    for pipe_argv, exp_pipe_rc in (
+        (["--json", "--help"], 0),
+        (["--help"], 0),
+        (["--json", "exec", "--", "--json"], 3),
+    ):
+        p_closed = subprocess.Popen(
+            [sys.executable, "-B", "-c", "from rnt.cli.main import cli; cli()", *pipe_argv],
+            cwd=str(proj),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert p_closed.stdout is not None and p_closed.stderr is not None
+        p_closed.stdout.close()
+        rc_closed = p_closed.wait(timeout=15)
+        err_closed = p_closed.stderr.read()
+        assert rc_closed == exp_pipe_rc, (pipe_argv, rc_closed, err_closed)
+        assert b"Traceback" not in err_closed and b"Exception ignored" not in err_closed
+
+    # D09 one-effect mutation with closed stdout consumer runs once cleanly in both JSON and human modes
+    for mode_idx, extra_flag in enumerate((["--json"], [])):
+        one_eff_dir = tmp_path / f"one_effect_pipe_{mode_idx}"
+        one_eff_dir.mkdir()
+        p_mut = subprocess.Popen(
+            [sys.executable, "-B", "-c", "from rnt.cli.main import cli; cli()", *extra_flag, "init", "--name", "pipe_once"],
+            cwd=str(one_eff_dir),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert p_mut.stdout is not None and p_mut.stderr is not None
+        p_mut.stdout.close()
+        rc_mut = p_mut.wait(timeout=15)
+        err_mut = p_mut.stderr.read()
+        assert rc_mut == 0, (extra_flag, rc_mut, err_mut)
+        assert b"Traceback" not in err_mut and b"Exception ignored" not in err_mut
+        assert 'name = "pipe_once"' in (one_eff_dir / "rnt.toml").read_text(encoding="utf-8")

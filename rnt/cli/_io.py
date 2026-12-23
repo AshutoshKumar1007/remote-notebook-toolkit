@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextvars
 import dataclasses
 import enum
+import errno
 import json as _json
 import logging
 import math
@@ -59,7 +60,7 @@ class CliError(Exception):
         super().__init__(message)
         self.error_type = error_type
         self.code = code
-        self.reason = reason
+        self.reason = reason or error_type
         self.remediation = remediation
 
 
@@ -241,6 +242,67 @@ def jsonable(obj: Any, *, _seen: set[int] | None = None) -> Any:
     raise TypeError(f"Unsupported type in JSON output: {type(obj).__name__}")
 
 
+def _is_broken_stdout_error(exc: BaseException) -> bool:
+    """Return True if *exc* came from writing/flushing a closed OS stdout pipe (e.g. Windows EINVAL/EPIPE)."""
+    if isinstance(exc, BrokenPipeError):
+        return True
+    if not isinstance(exc, OSError) or getattr(exc, "errno", None) not in (errno.EPIPE, errno.EINVAL):
+        return False
+    out = sys.stdout
+    if out is None or out is not sys.__stdout__:
+        return False
+    try:
+        out.flush()
+    except OSError:
+        return True
+    return False
+
+
+def _neutralize_broken_stdout(stream: Any | None = None) -> None:
+    """Redirect/detach dead OS stdout handles so CPython finalization never exits 120 on Windows."""
+    import io as _stdlib_io
+
+    old = sys.stdout if stream is None else stream
+    # Never detach embedded test/capture streams (pytest capture, CliRunner); only handle the real OS stdout.
+    if old is None or old is not sys.__stdout__ or not isinstance(old, _stdlib_io.TextIOBase):
+        return
+    try:
+        old.fileno()
+    except (OSError, ValueError, _stdlib_io.UnsupportedOperation):
+        return
+
+    try:
+        devnull = open(os.devnull, "w", encoding="utf-8")
+    except OSError:
+        devnull = None
+    if devnull is not None:
+        sys.stdout = devnull
+    if old is not sys.stdout:
+        try:
+            buf = old.detach()
+            if hasattr(buf, "detach"):
+                raw = buf.detach()
+                try:
+                    raw.close()
+                except OSError:
+                    pass
+        except Exception:
+            try:
+                old.close()
+            except OSError:
+                pass
+
+
+def _flush_or_neutralize_stdout() -> None:
+    out = sys.stdout
+    if out is None:
+        return
+    try:
+        out.flush()
+    except (BrokenPipeError, OSError):
+        _neutralize_broken_stdout(out)
+
+
 def _write_json_envelope(
     envelope_fn: Callable[[], dict[str, Any]],
     *,
@@ -280,10 +342,9 @@ def _write_json_envelope(
 
     try:
         click.echo(encoded)
-    except BrokenPipeError:
-        pass
-    except OSError:
-        pass
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):
+        _neutralize_broken_stdout()
     return actual_code
 
 
@@ -331,11 +392,10 @@ def fail(
         def _build_env() -> dict[str, Any]:
             err_payload: dict[str, Any] = {
                 "type": error_type,
+                "reason": reason or error_type,
                 "message": safe_msg,
                 "code": code,
             }
-            if reason:
-                err_payload["reason"] = reason
             if remediation:
                 err_payload["remediation"] = sanitize_text(remediation, max_len=240)
             envelope: dict[str, Any] = {
@@ -598,6 +658,9 @@ def guard(ctx: click.Context):
     except PermissionError as e:
         fail(ctx, "permission_error", str(e), EXIT.ERROR, reason="permission_error")
     except OSError as e:
+        if _is_broken_stdout_error(e):
+            _neutralize_broken_stdout()
+            return
         fail(ctx, "io_error", str(e), EXIT.ERROR, reason="io_error")
     except RpcError as e:
         fail(ctx, "rpc", str(e), EXIT.REMOTE, reason=e.error_code)
@@ -1002,6 +1065,11 @@ class RntRootGroup(RntGroup):
             except Exception as exc:
                 from rnt.logging import sanitize_text
 
+                if isinstance(exc, OSError) and _is_broken_stdout_error(exc):
+                    _neutralize_broken_stdout()
+                    if st.emitted and st.exit_code:
+                        raise SystemExit(st.exit_code)
+                    return None
                 if st.json_mode and not st.emitted:
                     msg = sanitize_text(f"{type(exc).__name__}: {exc}", max_len=240)
                     actual = _write_json_envelope(
@@ -1024,4 +1092,5 @@ class RntRootGroup(RntGroup):
                     raise SystemExit(actual)
                 raise
         finally:
+            _flush_or_neutralize_stdout()
             _INVOCATION_STATE.reset(token)

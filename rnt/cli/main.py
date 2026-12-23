@@ -142,6 +142,7 @@ def _get_session(project_dir: Path | None = None, *, bootstrap: bool = False):
         "not_connected",
         "Not connected for this project. Run `rnt up` or `rnt connect --url-stdin`.",
         EXIT.NOT_CONNECTED,
+        reason="not_connected",
     )
 
 
@@ -377,6 +378,7 @@ def up(
                         "not_connected",
                         f"Project is not bound yet (rnt.toml hints at {cfg_hint.notebook_url}). Confirm binding with `rnt up --notebook-url {cfg_hint.notebook_url}`.",
                         EXIT.NOT_CONNECTED,
+                        reason="unbound_project",
                     )
             except CliError:
                 raise
@@ -975,6 +977,7 @@ def url(reveal: bool, project_dir: Path | None) -> None:
                 "not_connected",
                 "No cached session. Run `rnt up` or `rnt connect --url-stdin`.",
                 EXIT.NOT_CONNECTED,
+                reason="not_connected",
             )
         if reveal:
             if not json_enabled(ctx):

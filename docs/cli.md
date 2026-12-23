@@ -69,6 +69,9 @@ Notes on `rnt up`:
     `{"schema_version": 1, "ok": true, "command": "<leaf>", "command_path": "<path>", "data": {...}}`
   - error / partial failure:
     `{"schema_version": 1, "ok": false, "command": "<leaf>", "command_path": "<path>", "error": {"type": "...", "reason": "...", "message": "...", "code": N[, "remediation": "..."]}[, "data": {...}]}`
+  - `error.reason` is guaranteed present on every JSON error envelope (`CliError` / `fail()` defaults omitted `reason` to `error.type` when no finer sub-reason applies).
+  - Closed stdout pipe consumers are neutralized cleanly on shutdown so Windows and POSIX processes exit cleanly without shutdown exceptions or exit code `120`.
+- `rnt pull` rejects symlinks and Windows junctions anywhere at or above `-o/--output-dir` (`unsafe_destination`, `EXIT.ERROR`), leaving destination files and directories untouched.
 - **`command` vs `command_path`:** `command` keeps the leaf token (`"status"`, `"list"`, `"show"`, `"diff"`); `command_path` gives the unambiguous space-separated command path (`"auth status"`, `"rules status"`, `"input list"`, `"snapshot list"`, `"version"`, `"auth status help"`). Unresolved pre-parse errors leave `command` and `command_path` empty (`""`) without echoing invalid user tokens.
 - **Stable exit codes (`error.code == process exit code`):** `0` ok · `1` error/internal/local state · `2` usage · `3` not-connected · `4` auth · `5` not-found · `6` conflict · `7` remote/protocol/cell/partial failure · `130` local Ctrl+C (`cancelled`).
 - **Multi-component status severity precedence:** `local > conflict > auth > remote > missing/not_found > not_connected`. Partial failures (`status`, `auth status`, `exec`, `down --all`) preserve `"data"` alongside `"ok": false` and `"error"`.

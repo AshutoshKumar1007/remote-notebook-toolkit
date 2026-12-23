@@ -104,6 +104,47 @@ def _ensure_not_reparse(path: Path) -> None:
         ) from None
 
 
+def _ensure_no_reparse_ancestors(path: Path) -> None:
+    """Validate every existing path component from anchor to leaf without resolving links."""
+    abs_path = Path(os.path.abspath(path))
+    chain: list[Path] = []
+    cur = abs_path
+    while True:
+        chain.append(cur)
+        parent = cur.parent
+        if parent == cur or str(cur) == cur.anchor:
+            break
+        cur = parent
+    for component in reversed(chain):
+        if os.path.lexists(component):
+            _ensure_not_reparse(component)
+
+
+def _safe_mkdir_parents(target_dir: Path) -> None:
+    """Create missing directories segment-by-segment without traversing links or junctions."""
+    abs_target = Path(os.path.abspath(target_dir))
+    _ensure_no_reparse_ancestors(abs_target)
+    chain: list[Path] = []
+    cur = abs_target
+    while True:
+        if cur.parent == cur or str(cur) == cur.anchor:
+            break
+        chain.append(cur)
+        cur = cur.parent
+    for component in reversed(chain):
+        if os.path.lexists(component):
+            _ensure_not_reparse(component)
+        else:
+            component.mkdir(exist_ok=True)
+            _ensure_not_reparse(component)
+        st = os.lstat(component)
+        if not stat_mod.S_ISDIR(st.st_mode):
+            raise ArtifactPortabilityError(
+                f"Destination component {component} exists and is not a directory.",
+                reason="unsafe_destination",
+            )
+
+
 def validate_destination_root(
     dest_dir: Path,
     *,
@@ -113,7 +154,8 @@ def validate_destination_root(
 ) -> Path:
     """Validate destination root before discovery/write (blocks links, git, private state, synced tree)."""
     raw_path = Path(dest_dir)
-    if raw_path.exists() or raw_path.is_symlink():
+    _ensure_no_reparse_ancestors(raw_path)
+    if os.path.lexists(raw_path):
         _ensure_not_reparse(raw_path)
         st = os.lstat(raw_path)
         if not stat_mod.S_ISDIR(st.st_mode):
@@ -209,6 +251,7 @@ def inspect_plan_destination(
                 non_portable.append((p, f"Path prefix {anc!r} collides with a planned file"))
                 break
 
+    _ensure_no_reparse_ancestors(dest_root)
     if dest_root.exists():
         _ensure_not_reparse(dest_root)
         for p in norm_list:
@@ -257,7 +300,7 @@ def _sha256_regular_file(path: Path) -> str:
 
 @contextmanager
 def _destination_lock(lock_path: Path, timeout: float = _DEST_LOCK_TIMEOUT) -> Iterator[None]:
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    _safe_mkdir_parents(lock_path.parent)
     _ensure_not_reparse(lock_path.parent)
     if lock_path.is_symlink():
         raise ArtifactPortabilityError(f"Refusing symlinked lock file: {lock_path}", reason="unsafe_destination")
@@ -402,7 +445,8 @@ class StagingArea:
         self.items: dict[int, StagedArtifact] = {}
 
     def __enter__(self) -> "StagingArea":
-        self.parent.mkdir(parents=True, exist_ok=True)
+        _ensure_no_reparse_ancestors(self.dest_root)
+        _safe_mkdir_parents(self.parent)
         _ensure_not_reparse(self.parent)
         try:
             usage = shutil.disk_usage(self.parent)
@@ -450,6 +494,7 @@ class StagingArea:
             return result_template
 
         with _destination_lock(self.lock_path):
+            _ensure_no_reparse_ancestors(self.dest_root)
             if callable(recheck_fn):
                 recheck_fn()
 
@@ -460,8 +505,7 @@ class StagingArea:
             for art in ordered:
                 validate_portable_rel_path(art.rel_posix, dest_root=self.dest_root)
                 target = self.dest_root / Path(*art.rel_posix.split("/"))
-                if self.dest_root.exists():
-                    _ensure_not_reparse(self.dest_root)
+                _ensure_no_reparse_ancestors(self.dest_root)
                 cur = self.dest_root
                 for seg in art.rel_posix.split("/")[:-1]:
                     cur = cur / seg
@@ -506,7 +550,7 @@ class StagingArea:
 
             # Create destination directories & commit each verified file
             if any(act in ("create", "replace") for _, _, act, _ in actions):
-                self.dest_root.mkdir(parents=True, exist_ok=True)
+                _safe_mkdir_parents(self.dest_root)
                 _ensure_not_reparse(self.dest_root)
 
             written: list[str] = []

@@ -460,6 +460,55 @@ def test_destination_protects_conflicts_and_checks_portability(tmp_path):
         validate_portable_rel_path("trailing.", enforce_windows_names=True)
 
 
+def test_destination_rejects_ancestor_junction_and_symlink_before_mkdir(tmp_path):
+    """Regression for D08: pull must refuse symlinks and Windows junctions anywhere above -o before writing."""
+    proxy = "https://kkb-production.jupyter-proxy.kaggle.net/k/387/TOK/proxy"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        p = req.url.path
+        if p.endswith("/api/contents"):
+            return httpx.Response(200, json={
+                "type": "directory", "path": "", "name": "",
+                "content": [{"name": "a.txt", "path": "a.txt", "type": "file", "size": 4, "last_modified": "t1"}],
+            })
+        if "/api/contents/" in p:
+            return httpx.Response(200, json={"type": "file", "path": "a.txt", "size": 4, "last_modified": "t1", "content": None})
+        if "/files/" in p:
+            return httpx.Response(200, content=b"ABCD")
+        return httpx.Response(404)
+
+    canary = tmp_path / "canary"
+    canary.mkdir()
+    transport = httpx.MockTransport(handler)
+
+    import sys
+    if sys.platform == "win32":
+        import subprocess
+        junc = tmp_path / "redirect"
+        subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(junc), str(canary)], check=True, capture_output=True)
+        try:
+            for bad_dest in (junc, junc / "nested", junc / "deep" / "sub"):
+                puller = ArtifactPuller.from_route(proxy, local_output_dir=bad_dest, http_transport=transport)
+                with pytest.raises(ArtifactPortabilityError) as exc_info:
+                    puller.pull_report("*", transport="http")
+                assert exc_info.value.reason == "unsafe_destination"
+                assert list(canary.iterdir()) == []
+        finally:
+            junc.rmdir()
+
+    sym = tmp_path / "sym_dir"
+    try:
+        sym.symlink_to(canary, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this Windows host")
+    for bad_dest in (sym, sym / "nested"):
+        puller = ArtifactPuller.from_route(proxy, local_output_dir=bad_dest, http_transport=transport)
+        with pytest.raises(ArtifactPortabilityError) as exc_info:
+            puller.pull_report("*", transport="http")
+        assert exc_info.value.reason == "unsafe_destination"
+        assert list(canary.iterdir()) == []
+
+
 # ── Session HTTP-vs-WS Lock, CLI Route Isolation & Pagination ──
 def test_session_http_pull_bypasses_exec_lock_while_ws_respects_it(tmp_path):
     proxy = "https://kkb-production.jupyter-proxy.kaggle.net/k/388/TOK/proxy"

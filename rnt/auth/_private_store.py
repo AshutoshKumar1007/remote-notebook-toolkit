@@ -571,8 +571,8 @@ def _win32_apis():
 
 
 def check_no_symlink_or_reparse(path: Path) -> None:
-    """Reject symlinks (all OS) and Windows junctions/reparse points."""
-    if not path.exists() and not path.is_symlink():
+    """Reject symlinks (all OS) and Windows junctions/reparse points (including dangling links)."""
+    if not os.path.lexists(path):
         return
     if path.is_symlink():
         raise StatePermissionError(
