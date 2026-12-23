@@ -37,6 +37,7 @@ from rnt.auth._private_store import (
     PrivateStateStore,
     VerifiedAccount,
     check_no_symlink_or_reparse,
+    harden_private_path,
 )
 from rnt.auth.session_store import SessionStore, build_snapshot_from_playwright_context
 from rnt.client import resolve_accelerator
@@ -170,7 +171,10 @@ def _accel_enum(accelerator: str) -> str:
 def _browser_profile_lock(profile_dir: Path) -> Iterator[None]:
     """Acquire non-blocking exclusive lock via sibling `.browser.lock` without touching Chromium locks."""
     parent = profile_dir.parent
+    created_parent = not parent.exists()
     parent.mkdir(parents=True, exist_ok=True)
+    if created_parent:
+        harden_private_path(parent, is_dir=True)
     check_no_symlink_or_reparse(parent)
     if profile_dir.exists():
         check_no_symlink_or_reparse(profile_dir)
@@ -274,11 +278,18 @@ def auth_login(
 
     cfg_dir = Path(config_dir or _creds_mod.default_config_dir())
     prof = Path(profile_dir or (cfg_dir / "browser")).resolve(strict=False)
+    created_cfg = not cfg_dir.exists()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    if created_cfg:
+        harden_private_path(cfg_dir, is_dir=True)
     store = SessionStore(config_dir=cfg_dir)
     starting_gen = store.generation()
 
     with _browser_profile_lock(prof):
+        created_prof = not prof.exists()
         prof.mkdir(parents=True, exist_ok=True)
+        if created_prof:
+            harden_private_path(prof, is_dir=True)
         deadline = time.monotonic() + max(5.0, float(timeout))
         log("Opening browser for Kaggle authentication...")
 

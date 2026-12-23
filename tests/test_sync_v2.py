@@ -23,7 +23,7 @@ import types
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from tests.conftest import make_cli_runner as CliRunner
 
 import rnt.cli.main as cli_main
 from rnt.cli._io import EXIT
@@ -620,7 +620,7 @@ def test_cli_snapshot_commands_read_only(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(cli_main.cli, ["snapshot", "restore", "abcdef"])
     assert result.exit_code != 0
-    assert "No such command" in result.output
+    assert "No such command" in (result.output + result.stderr)
     assert CliRunner().invoke(cli_main.cli, ["snapshot", "list"]).exit_code == 0
 
 
@@ -633,13 +633,16 @@ def test_atomic_write_text_recovers_transient_windows_access_denied_and_cleans_p
     target.write_text('{"rev":"v1"}', encoding="utf-8")
 
     # 1. Transient WinError 5 (2 attempts) on Windows recovers seamlessly
+    class _WinError5(PermissionError):
+        winerror = 5
+
     real_replace = os.replace
     attempts = {"n": 0}
 
     def _transient_deny(src, dst):
         attempts["n"] += 1
         if attempts["n"] <= 2:
-            raise PermissionError(13, "Access is denied", str(src), 5, str(dst))
+            raise _WinError5(13, "Access is denied", str(src))
         return real_replace(src, dst)
 
     monkeypatch.setattr(sys, "platform", "win32")
@@ -650,7 +653,7 @@ def test_atomic_write_text_recovers_transient_windows_access_denied_and_cleans_p
 
     # 2. Persistent WinError 5 still fails closed, preserves original state.json, and cleans .tmp debris
     def _persistent_deny(src, dst):
-        raise PermissionError(13, "Access is denied", str(src), 5, str(dst))
+        raise _WinError5(13, "Access is denied", str(src))
 
     monkeypatch.setattr(os, "replace", _persistent_deny)
     with pytest.raises(PermissionError):

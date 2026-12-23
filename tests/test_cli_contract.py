@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import click
 import pytest
-from click.testing import CliRunner
+from tests.conftest import FakeKernel, make_cli_runner as CliRunner, mkdir_private
 
 import rnt
 import rnt.auth.credentials as creds_mod
@@ -56,7 +56,6 @@ from rnt.sync.engine import (
 )
 from rnt.sync.state import SnapshotStore, SyncLockError
 from rnt.sync.transfer import TransferTooLarge
-from tests.conftest import FakeKernel
 
 
 EXPECTED_COMMAND_PATHS = (
@@ -459,6 +458,7 @@ def test_json_flag_placement_literals_and_ambiguity_guards(tmp_path: Path, monke
     malformed_cases = [
         (["--json"], "", "", "missing_command"),
         (["--json", "auth"], "auth", "auth", "missing_command"),
+        (["auth", "--json"], "auth", "auth", "missing_command"),
         (["--json", f"unknown-{secret_canary}"], "", "", "unknown_command"),
         (["--json", "commit", "--quick", f"--message={secret_canary}"], "commit", "commit", "unknown_option"),
         (["--json", "input", "add-competition", "--competition-id", secret_canary, "--mount-slug", "m"], "add-competition", "input add-competition", "invalid_parameter"),
@@ -474,7 +474,7 @@ def test_json_flag_placement_literals_and_ambiguity_guards(tmp_path: Path, monke
         assert env["command_path"] == exp_path
         assert env["error"]["type"] == "usage"
         assert env["error"]["reason"] == exp_reason
-        assert secret_canary not in r.output
+        assert secret_canary not in (r.output + r.stderr)
 
 
 def test_numeric_flag_validation_rejects_invalid_values_before_session(monkeypatch):
@@ -559,7 +559,7 @@ def test_public_projection_redaction_and_nested_dataclass_safety(tmp_path: Path,
     CredentialStore(cfg).save_session(KaggleSession.from_url(raw_url), project_root=tmp_path)
     runner = CliRunner()
     r_meta = runner.invoke(cli, ["--json", "url"])
-    assert r_meta.exit_code == 0 and "JWE_REVEAL_CANARY" not in r_meta.output
+    assert r_meta.exit_code == 0 and "JWE_REVEAL_CANARY" not in (r_meta.output + r_meta.stderr)
     r_rev = runner.invoke(cli, ["--json", "url", "--reveal"])
     env_rev = _parse_single_json_stdout(r_rev)
     assert env_rev["data"]["url"] == raw_url
@@ -773,8 +773,10 @@ def test_snapshot_subdir_resolution_and_cross_home_isolation(tmp_path: Path, mon
     # Cross-HOME isolation inside the same process
     h1 = tmp_path / "h1"
     h2 = tmp_path / "h2"
-    (h1 / ".config" / "rnt").mkdir(parents=True)
-    (h2 / ".config" / "rnt").mkdir(parents=True)
+    mkdir_private(h1 / ".config")
+    mkdir_private(h1 / ".config" / "rnt")
+    mkdir_private(h2 / ".config")
+    mkdir_private(h2 / ".config" / "rnt")
     monkeypatch.delenv("RNT_CONFIG_DIR", raising=False)
     monkeypatch.setattr(creds_mod, "_CONFIG_DIR", creds_mod._IMPORT_DEFAULT_CONFIG_DIR)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: h1))
@@ -799,6 +801,8 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
     (proj / "rnt.toml").write_text('[project]\nname = "u"\n', encoding="utf-8")
     home.mkdir()
     env = dict(os.environ)
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
     env["RNT_CONFIG_DIR"] = str(home / ".config" / "rnt")
@@ -833,6 +837,8 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
             assert parsed["ok"] is False and parsed["error"]["code"] == exp_rc
             # D10: `error.reason` must always be a non-empty string per docs/cli.md
             assert isinstance(parsed["error"].get("reason"), str) and parsed["error"]["reason"]
+            if argv == ["-vv", "--json", "status", "--local-only"]:
+                assert "ünicode_proj" in parsed["data"]["local"]["project_root"]
         else:
             assert parsed["ok"] is True
 
@@ -840,6 +846,7 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
     for pipe_argv, exp_pipe_rc in (
         (["--json", "--help"], 0),
         (["--help"], 0),
+        (["--version"], 0),
         (["--json", "exec", "--", "--json"], 3),
     ):
         p_closed = subprocess.Popen(

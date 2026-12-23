@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from click.testing import CliRunner
+from tests.conftest import FakeRPC, make_cli_runner as CliRunner
 
 import rnt.cli.control as ctl_mod
 from rnt import Rnt
@@ -20,7 +20,6 @@ from rnt.kaggle.control import ControlPlane, DataSourceSeedError, transform_raw_
 from rnt.kaggle.models import SessionList
 from rnt.kaggle.rpc import KaggleRPC, RpcError
 from rnt.kaggle.state import DataSourceStore
-from tests.conftest import FakeRPC
 
 _KS = "kernels.KernelsService"
 _DS = "datasets.DatasetService"
@@ -414,7 +413,6 @@ def test_bulk_cancel_error_restricted_diff_logs_and_commit_allowlist(tmp_path, m
 
 def test_cli_top_and_ps_report_incomplete_inventory_warning(monkeypatch) -> None:
     import json
-    from click.testing import CliRunner
     from rnt.cli.main import cli
     from rnt.kaggle.models import AcceleratorQuota, QuotaLimits, QuotaStats, SessionList
 
@@ -459,17 +457,16 @@ def test_cli_top_and_ps_report_incomplete_inventory_warning(monkeypatch) -> None
 
     res_top_txt = runner.invoke(cli, ["top"])
     assert res_top_txt.exit_code == 0
-    assert "incomplete" in res_top_txt.output.lower()
+    assert "incomplete" in (res_top_txt.output + res_top_txt.stderr).lower()
 
     res_ps_txt = runner.invoke(cli, ["ps"])
     assert res_ps_txt.exit_code == 0
-    assert "incomplete" in res_ps_txt.output.lower()
+    assert "incomplete" in (res_ps_txt.output + res_ps_txt.stderr).lower()
 
 
 def test_down_uses_atomic_clear_routes_for_run_preserving_replacement_routes(tmp_path, monkeypatch) -> None:
     import json
     import time
-    from click.testing import CliRunner
     import rnt.auth.lifecycle as life_mod
     import rnt.cli.control as cli_ctrl
     from rnt.auth._private_store import (
@@ -612,7 +609,6 @@ def test_down_uses_atomic_clear_routes_for_run_preserving_replacement_routes(tmp
 
 def test_keepalive_rejects_invalid_interval_and_returns_130_on_interrupt(tmp_path, monkeypatch) -> None:
     import time as time_mod
-    from click.testing import CliRunner
     import rnt.cli.control as cli_ctrl
     from rnt.cli.main import cli
     from rnt.kaggle.models import QuotaLimits, SessionInfo, SessionList
@@ -651,7 +647,6 @@ def test_keepalive_rejects_invalid_interval_and_returns_130_on_interrupt(tmp_pat
 
 
 def test_input_add_batch_failure_makes_zero_update_calls(tmp_path, monkeypatch) -> None:
-    from click.testing import CliRunner
     import rnt.cli.control as cli_ctrl
     from rnt.cli.main import cli
     from rnt.kaggle.control import ControlPlane
@@ -693,12 +688,11 @@ def test_input_add_batch_failure_makes_zero_update_calls(tmp_path, monkeypatch) 
     res = runner.invoke(cli, ["input", "add", "owner/good", "bad/missing", "--run-id", "555"])
     assert res.exit_code != 0
     assert "UpdateKernelSession" not in seen
-    assert "bad/missing" in res.output or "not found" in res.output.lower()
+    assert "bad/missing" in (res.output + res.stderr) or "not found" in (res.output + res.stderr).lower()
 
 
 def test_readonly_cli_works_with_minimal_fakecp_for_extension_compat(tmp_path, monkeypatch) -> None:
     import json
-    from click.testing import CliRunner
     import rnt.cli.control as cli_ctrl
     from rnt.cli.main import cli
     from rnt.kaggle.models import DatasetHit, KernelVersion, OutputFile, QuotaLimits, SessionInfo, SessionList
@@ -823,7 +817,6 @@ def test_rules_accept_no_replay_and_down_authority_preconditions(tmp_path, monke
     import json
     import time
     import httpx
-    from click.testing import CliRunner
     import rnt.auth.lifecycle as life_mod
     import rnt.cli.control as cli_ctrl
     from rnt.auth._private_store import PrivateStateStore, ScopedCookie, VerifiedAccount, WebAuthSnapshot

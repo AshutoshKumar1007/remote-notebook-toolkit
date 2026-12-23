@@ -12,7 +12,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from click.testing import CliRunner
+from tests.conftest import make_cli_runner as CliRunner, mkdir_private
 
 import rnt.auth.credentials as creds_mod
 import rnt.auth.launcher as launcher_mod
@@ -237,7 +237,8 @@ def test_auth_login_guards_loop_profile_lock_guest_and_account_switch(tmp_path: 
         assert exc_pw.value.reason == "missing_playwright"
 
     # 2. Busy profile lock detected cleanly without touching Chromium SingletonLock
-    prof.mkdir(parents=True)
+    mkdir_private(cfg)
+    mkdir_private(prof)
     with launcher_mod._browser_profile_lock(prof):
         with pytest.raises(BrowserProfileBusyError):
             auth_login(
@@ -308,6 +309,18 @@ def test_auth_login_guards_loop_profile_lock_guest_and_account_switch(tmp_path: 
         http_transport=bob_transport,
     )
     assert acc.user_id == 202 and acc.username == "bob"
+
+    # 7. Fresh uncreated config/profile dir starts with private permissions (POSIX 0o700)
+    fresh_cfg = tmp_path / "fresh_cfg"
+    fresh_prof = fresh_cfg / "browser"
+    acc_fresh = auth_login(
+        config_dir=fresh_cfg,
+        profile_dir=fresh_prof,
+        playwright_factory=_make_fake_playwright(urls=["https://www.kaggle.com/"], cookies=good_cookies),
+        http_transport=bob_transport,
+    )
+    assert acc_fresh.user_id == 202
+    assert PrivateStateStore(fresh_cfg).get_verified_account().username == "bob"
 
 
 def test_two_projects_isolation_busy_attach_and_runtime_change(tmp_path: Path, monkeypatch):

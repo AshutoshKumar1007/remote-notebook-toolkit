@@ -11,7 +11,7 @@ from urllib.error import URLError
 
 import httpx
 import pytest
-from click.testing import CliRunner
+from tests.conftest import make_cli_runner as CliRunner
 
 import rnt.auth.credentials as creds_mod
 import rnt.cli.main as cli_main
@@ -182,9 +182,9 @@ def test_library_logging_isolation_and_cli_url_reveal_gate(tmp_path: Path, monke
 
     # `-vv` status (local-only) & url metadata emit zero markers across stdout AND stderr!
     r1 = runner.invoke(cli_main.cli, ["-vv", "--json", "status", "--local-only"])
-    assert MARK_JWE not in r1.output and MARK_XSRF not in r1.output
+    assert MARK_JWE not in (r1.output + r1.stderr) and MARK_XSRF not in (r1.output + r1.stderr)
     r2 = runner.invoke(cli_main.cli, ["-vv", "--json", "url"])
-    assert r2.exit_code == 0 and MARK_JWE not in r2.output and MARK_XSRF not in r2.output
+    assert r2.exit_code == 0 and MARK_JWE not in (r2.output + r2.stderr) and MARK_XSRF not in (r2.output + r2.stderr)
 
     # Only deliberate --reveal emits MARK_JWE
     r3 = runner.invoke(cli_main.cli, ["url", "--reveal"])

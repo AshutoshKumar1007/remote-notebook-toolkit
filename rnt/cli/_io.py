@@ -293,6 +293,16 @@ def _neutralize_broken_stdout(stream: Any | None = None) -> None:
                 pass
 
 
+def _configure_stdio_utf8() -> None:
+    """Configure real OS stdout/stderr streams to UTF-8 on CLI invocations (Windows cp1252 safety)."""
+    for stream, real_stream in ((sys.stdout, sys.__stdout__), (sys.stderr, sys.__stderr__)):
+        if stream is not None and stream is real_stream and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def _flush_or_neutralize_stdout() -> None:
     out = sys.stdout
     if out is None:
@@ -319,7 +329,7 @@ def _write_json_envelope(
     try:
         envelope = envelope_fn()
         clean_env = jsonable(envelope)
-        encoded = _json.dumps(clean_env, allow_nan=False, ensure_ascii=False)
+        encoded = _json.dumps(clean_env, allow_nan=False, ensure_ascii=True)
     except Exception:
         actual_code = EXIT.ERROR if code == 0 else code
         fallback = {
@@ -334,7 +344,7 @@ def _write_json_envelope(
                 "code": actual_code,
             },
         }
-        encoded = _json.dumps(fallback, allow_nan=False, ensure_ascii=False)
+        encoded = _json.dumps(fallback, allow_nan=False, ensure_ascii=True)
 
     if st is not None:
         st.emitted = True
@@ -365,10 +375,18 @@ def emit(ctx: click.Context, data: Any, human: Callable[[], None] | str | None =
             code=EXIT.OK,
         )
         return
-    if callable(human):
-        human()
-    elif isinstance(human, str):
-        click.echo(human)
+    if callable(human) or isinstance(human, str):
+        try:
+            if callable(human):
+                human()
+            else:
+                click.echo(human)
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError) as exc:
+            if _is_broken_stdout_error(exc):
+                _neutralize_broken_stdout()
+                return
+            raise
 
 
 def fail(
@@ -412,10 +430,18 @@ def fail(
         actual = _write_json_envelope(_build_env, command=cmd, command_path=cpath, code=code)
         raise SystemExit(actual)
 
-    if callable(human):
-        human()
-    elif isinstance(human, str):
-        click.echo(human)
+    if callable(human) or isinstance(human, str):
+        try:
+            if callable(human):
+                human()
+            else:
+                click.echo(human)
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError) as exc:
+            if _is_broken_stdout_error(exc):
+                _neutralize_broken_stdout()
+                return
+            raise
     if not suppress_human_error:
         click.secho(f"error: {safe_msg}", fg="red", err=True)
         if remediation:
@@ -755,7 +781,14 @@ def _rnt_help_callback(ctx: click.Context, _param: click.Parameter, value: bool)
             code=EXIT.OK,
         )
         ctx.exit(code)
-    click.echo(ctx.get_help(), color=ctx.color)
+    try:
+        click.echo(ctx.get_help(), color=ctx.color)
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError) as exc:
+        if _is_broken_stdout_error(exc):
+            _neutralize_broken_stdout()
+        else:
+            raise
     ctx.exit(EXIT.OK)
 
 
@@ -779,7 +812,14 @@ def rnt_version_option(version: str, *, prog_name: str = "rnt"):
                 code=EXIT.OK,
             )
             ctx.exit(code)
-        click.echo(f"{prog_name}, version {version}", color=ctx.color)
+        try:
+            click.echo(f"{prog_name}, version {version}", color=ctx.color)
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError) as exc:
+            if _is_broken_stdout_error(exc):
+                _neutralize_broken_stdout()
+            else:
+                raise
         ctx.exit(EXIT.OK)
 
     return click.option(
@@ -814,6 +854,11 @@ class RntCommand(_RntHelpMixin, click.Command):
         super().__init__(*args, **kwargs)
         _ensure_shared_json_option(self)
 
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        if not args and self.no_args_is_help and not ctx.resilient_parsing and json_enabled(ctx):
+            raise click.UsageError("Missing command.", ctx=ctx)
+        return super().parse_args(ctx, args)
+
 
 class RntGroup(_RntHelpMixin, click.Group):
     """Subgroup CLI node accepting `--json` at group level and defaulting child commands."""
@@ -824,6 +869,11 @@ class RntGroup(_RntHelpMixin, click.Group):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         _ensure_shared_json_option(self)
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        if not args and self.no_args_is_help and not ctx.resilient_parsing and json_enabled(ctx):
+            raise click.UsageError("Missing command.", ctx=ctx)
+        return super().parse_args(ctx, args)
 
 
 RntGroup.group_class = RntGroup
@@ -984,6 +1034,7 @@ class RntRootGroup(RntGroup):
                 **extra,
             )
 
+        _configure_stdio_utf8()
         json_req, leaf, cpath = _inspect_json_intent(self, args_list)
         st = _InvocationState(json_mode=json_req, command=leaf, command_path=cpath)
         token = _INVOCATION_STATE.set(st)

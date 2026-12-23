@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from click.testing import CliRunner
+from tests.conftest import make_cli_runner as CliRunner
 
 import rnt.cli.control as ctl
 from rnt.cli.main import cli

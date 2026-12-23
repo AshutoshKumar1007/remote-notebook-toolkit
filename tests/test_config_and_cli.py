@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from click.testing import CliRunner
-
 from rnt.config import ProjectConfig
 from rnt.session import InteractiveSession
-from tests.conftest import FakeKernel
+from tests.conftest import FakeKernel, make_cli_runner as CliRunner
 
 
 # ── Issue 11: remote output root is explicit & configurable ───
@@ -65,4 +63,4 @@ def test_rnt_url_errors_without_session(tmp_path, monkeypatch):
     monkeypatch.setattr(creds_mod, "_CONFIG_DIR", tmp_path)
     result = CliRunner().invoke(cli, ["url"])
     assert result.exit_code == 3   # EXIT.NOT_CONNECTED
-    assert "No cached session" in result.output
+    assert "No cached session" in (result.output + result.stderr)

@@ -4,7 +4,7 @@ import os
 import sys
 
 import pytest
-from click.testing import CliRunner
+from tests.conftest import make_cli_runner as CliRunner
 
 import rnt.cli.main as cli
 from rnt.config import ProjectConfig

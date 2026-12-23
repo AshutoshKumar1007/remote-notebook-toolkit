@@ -7,11 +7,16 @@ mocked HTTP/WebSocket session harness.
 
 from __future__ import annotations
 
+import inspect
 import json
+import os
 import queue
+import sys
+from pathlib import Path
 
 import pytest
 import websocket  # websocket-client (installed dep)
+from click.testing import CliRunner
 
 from rnt.kernel.execution import ExecState, ExecutionResult
 
@@ -171,3 +176,18 @@ def reply_frame(parent: str, status: str | None = "ok", *, channel: str = "shell
 @pytest.fixture
 def fake_kernel() -> FakeKernel:
     return FakeKernel()
+
+
+def make_cli_runner(**kwargs) -> CliRunner:
+    """Create a Click CliRunner with separated stderr across both Click 8.1 and 8.2+."""
+    if "mix_stderr" in inspect.signature(CliRunner.__init__).parameters:
+        kwargs.setdefault("mix_stderr", False)
+    return CliRunner(**kwargs)
+
+
+def mkdir_private(path: Path) -> Path:
+    """Create a directory restricted cleanly to 0o700 on POSIX."""
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        os.chmod(path, 0o700)
+    return path

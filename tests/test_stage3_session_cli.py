@@ -7,7 +7,7 @@ import types
 from pathlib import Path
 
 import pytest
-from click.testing import CliRunner
+from tests.conftest import make_cli_runner as CliRunner
 
 import rnt.cli.main as cli_main
 from rnt.artifacts.pull import ArtifactPuller

@@ -29,6 +29,7 @@ from rnt.auth._private_store import (
 from rnt.auth.credentials import CredentialStore, KaggleSession
 from rnt.auth.session_store import SessionStore
 from rnt.kaggle.state import DataSourceStore
+from tests.conftest import mkdir_private
 
 
 def _make_snapshot(generation: str = "g1", xsrf: str = "tok_1", *, expires: float | None = None) -> WebAuthSnapshot:
@@ -49,8 +50,7 @@ def _make_account(uid: int = 101, username: str = "alice") -> VerifiedAccount:
 
 
 def test_corrupt_and_unsupported_version_never_overwritten(tmp_path: Path):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
+    cfg = mkdir_private(tmp_path / "cfg")
     state_file = cfg / "private_state.json"
 
     # Corrupt JSON preserved & rejected explicitly
@@ -71,8 +71,7 @@ def test_corrupt_and_unsupported_version_never_overwritten(tmp_path: Path):
 
 
 def test_oversized_state_rejected(tmp_path: Path):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
+    cfg = mkdir_private(tmp_path / "cfg")
     state_file = cfg / "private_state.json"
     state_file.write_text("{" + (" " * (MAX_STATE_BYTES + 64)) + "}", encoding="utf-8")
     store = PrivateStateStore(cfg)
@@ -134,8 +133,7 @@ def test_logout_generation_prevents_stale_resurrection(tmp_path: Path):
 
 
 def test_legacy_auth_json_never_promoted_and_legacy_session_isolated(tmp_path: Path):
-    cfg = tmp_path / "cfg"
-    cfg.mkdir()
+    cfg = mkdir_private(tmp_path / "cfg")
     (cfg / "auth.json").write_text(
         json.dumps({"cookies": {"XSRF-TOKEN": "legacy", "foo": "bar"}, "xsrf_token": "legacy"}),
         encoding="utf-8",
