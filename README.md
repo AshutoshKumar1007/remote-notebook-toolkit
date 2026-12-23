@@ -1,4 +1,8 @@
-# rnt — Remote Notebook Toolkit for Kaggle (`v0.4.0` Beta)
+# rnt — Remote Notebook Toolkit for Kaggle (`0.4.0b1` / `v0.4.0` Beta)
+
+[![Offline Test & Packaging Matrix](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/actions/workflows/ci.yml)
+[![Python >=3.9](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 A standalone, local-first Python **SDK and CLI toolkit** for developing ML/research projects locally while executing remotely against Kaggle interactive kernels.
 
@@ -15,7 +19,8 @@ A standalone, local-first Python **SDK and CLI toolkit** for developing ML/resea
 ## Installation
 
 ```bash
-pip install -e .            # core SDK + CLI (sync, exec, pull, headless control plane)
+pip install .               # core SDK + CLI from local clone (sync, exec, pull, headless control plane)
+pip install -e .            # or editable install for local development
 pip install -e ".[browser]" # optional: explicit browser sign-in (`rnt auth login`)
 playwright install chromium # one-time browser binary if using [browser]
 ```
@@ -72,3 +77,7 @@ rnt down                                # explicitly terminate this project's bo
 - `auth.json` and `session.json` from older versions are never silently promoted into active project state; run `rnt auth login` cleanly (or `rnt auth logout` to wipe both active and legacy stores).
 - `scratch/` (live traffic captures) and `.rnt/` (per-project sync journal/state) are gitignored. Never commit credentials or capability URLs.
 - **Automated container start gate:** Automated provisioning (`rnt up --start`) performs capacity preflight and currently directs manual session startup in Kaggle Web until live end-to-end start/identity/proxy correlation is validated on an authorized test notebook.
+
+## License
+
+MIT License — see [LICENSE](LICENSE) (`Copyright (c) 2026 Ashutosh Kumar`).
