@@ -41,10 +41,12 @@ and CLI/REPL execution parity (`rnt/cli/`).
    inside an active callback raise `RuntimeError` immediately.
 4. **Dual-Flag Completion & Wire Validation:**
    Completion requires both a validated shell `execute_reply` (`status` in `ok`, `error`,
-   `abort`, `aborted`) and matching IOPub `status` (`execution_state == "idle"`) on their
-   expected channels (`EXPECTED_MSG_CHANNEL`). `silent=True` unconditionally enforces
-   `store_history=False` per Jupyter v5.3. Bounded non-object frames (e.g. `[1, 2, 3]`)
-   are logged and skipped rather than killing an active connection.
+   `abort`, `aborted`) and matching IOPub `status` (`execution_state == "idle"`) with non-empty,
+   exact expected channels (`EXPECTED_MSG_CHANNEL`) enforced identically across reader framing,
+   `kernel_info`, dead-state detection, and `ExecutionCollector`. Frames with missing or mismatched
+   `"channel"` fields are ignored safely rather than forging completion or session identity.
+   `silent=True` unconditionally enforces `store_history=False` per Jupyter v5.3. Bounded non-object
+   frames (e.g. `[1, 2, 3]`) are logged and skipped rather than killing an active connection.
 5. **Bounded Retention & Private Transfer Separation:**
    User executions cap retained output at `4 MiB` UTF-8 / `4096` events (`USER_MAX_BYTES`,
    `USER_MAX_EVENTS`, `CONN_MAX_RETAINED_BYTES = 16 MiB`), coalescing consecutive
@@ -76,9 +78,12 @@ Tested directly against a disposable live Kaggle kernel (`notebook8e4972390b`,
   `POST` was chosen because it operates out-of-band without contending for shell send locks.)*
 - **Restart (`POST /api/kernels/{id}/restart`):** Returned `HTTP 200` kernel metadata JSON,
   cleared runtime globals, and rotated `header.session` across `kernel_info_request` checks.
-  Controlled restart disconnects the stale WebSocket beforehand so any IOPub `restarting`
-  broadcasts cannot poison the replacement socket generation, waits for REST `idle`,
-  reconnects, and refuses (`restart_unverified`) if `header.session` fails to rotate.
+  Controlled restart clears stale cached `header.session`, disconnects the prior WebSocket so
+  IOPub `restarting` broadcasts cannot poison the replacement generation, waits for REST `idle`,
+  reconnects, queries `kernel_info_request`, and requires both non-empty old and new
+  `header.session` identities with positive inequality — raising `restart_unverified` (with
+  `outcome_unknown=True` after POST dispatch, skipping `full_sync()` and bootstrap) whenever
+  either identity is absent or unchanged.
 
 ---
 

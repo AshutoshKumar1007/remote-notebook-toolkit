@@ -343,13 +343,84 @@ def test_kernel_restart_verifies_header_session_change_and_clears_dead_state(mon
         assert k.connected is True
         assert k._kernel_dead is None
 
-        # Next restart sees identical session ('sess-beta-222') -> refuses as restart_unverified
+        # Next restart sees identical session ('sess-beta-222') -> refuses as restart_unverified with outcome_unknown
         with pytest.raises(ConnectionError_) as exc_info:
             k.restart(timeout=3.0, http_transport=transport)
         assert exc_info.value.reason == "restart_unverified"
+        assert exc_info.value.outcome is not None and exc_info.value.outcome.outcome_unknown is True
         assert k.connected is False
     finally:
         k.disconnect()
+
+
+def test_kernel_restart_rejects_missing_identities_and_skips_sync_bootstrap(tmp_path, monkeypatch):
+    """Regressions for D07: missing-before, missing-after, both-missing, and same-session must fail closed."""
+    import httpx
+    import websocket
+    from rnt.kernel.connection import KaggleKernel
+
+    (tmp_path / "rnt.toml").write_text('[project]\nname="rst"\n[bootstrap]\nsetup=["X=1"]\n', encoding="utf-8")
+
+    # Pairs of (before_session_header, after_session_header) representing all invalid identity combinations
+    for before_sess, after_sess in (
+        (None, None),
+        ("sess-before", None),
+        (None, "sess-after"),
+        ("sess-same", "sess-same"),
+    ):
+        seq = iter([before_sess, after_sess])
+
+        def _make_ws(*args, **kwargs):
+            sv = next(seq)
+
+            def _resp(msg: dict) -> list[dict]:
+                mid = msg["header"]["msg_id"]
+                if msg["header"]["msg_type"] == "kernel_info_request":
+                    hdr = {"msg_type": "kernel_info_reply", "msg_id": "r1"}
+                    if sv is not None:
+                        hdr["session"] = sv
+                    return [{
+                        "channel": "shell",
+                        "header": hdr,
+                        "parent_header": {"msg_id": mid},
+                        "content": {"status": "ok", "protocol_version": "5.3"},
+                    }]
+                return []
+
+            return FakeWS(responder=_resp)
+
+        posts: list[str] = []
+
+        def _http(req: httpx.Request) -> httpx.Response:
+            if req.method == "POST":
+                posts.append(str(req.url))
+                return httpx.Response(200, json={"id": "kid", "execution_state": "idle"})
+            return httpx.Response(200, json=[{"id": "kid", "execution_state": "idle"}])
+
+        monkeypatch.setattr(websocket, "create_connection", _make_ws)
+        transport = httpx.MockTransport(_http)
+
+        k = KaggleKernel("https://host/k/1/JWE/proxy", "kid")
+        k.connect(timeout=2.0)
+        k.kernel_info(timeout=2.0)
+        assert k.kernel_session == before_sess
+
+        sess = InteractiveSession(k, ProjectConfig.load(tmp_path), tmp_path)
+        sync_boot_calls: list[str] = []
+        monkeypatch.setattr(sess, "full_sync", lambda: sync_boot_calls.append("sync"))
+        monkeypatch.setattr(sess, "_bootstrap", lambda: sync_boot_calls.append("boot"))
+
+        orig_restart = k.restart
+        monkeypatch.setattr(k, "restart", lambda *, timeout=60.0, _o=orig_restart, _t=transport: _o(timeout=timeout, http_transport=_t))
+
+        with pytest.raises(ConnectionError_) as exc_info:
+            sess.restart(timeout=3.0)
+        assert exc_info.value.reason == "restart_unverified"
+        assert exc_info.value.outcome is not None
+        assert exc_info.value.outcome.outcome_unknown is True and exc_info.value.outcome.dispatched == "confirmed"
+        assert len(posts) == 1
+        assert k.connected is False
+        assert sync_boot_calls == []
 
 
 def test_session_interrupt_bypasses_exec_lock_and_cli_interrupt_json(tmp_path, monkeypatch):

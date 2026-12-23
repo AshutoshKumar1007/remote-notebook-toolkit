@@ -151,7 +151,7 @@ def is_kernel_dead_status(msg: dict[str, Any]) -> str | None:
     if not isinstance(msg, dict) or get_msg_type(msg) != "status":
         return None
     ch = get_channel(msg)
-    if ch and ch != "iopub":
+    if ch != "iopub":
         return None
     content = msg.get("content")
     if not isinstance(content, dict):
@@ -181,7 +181,7 @@ class _InfoCollector:
             if get_msg_type(msg) != "kernel_info_reply":
                 return
             ch = get_channel(msg)
-            if ch and ch != "shell":
+            if ch != "shell":
                 return
             content = msg.get("content")
             if not isinstance(content, dict):
@@ -712,6 +712,7 @@ class KaggleKernel:
             self._stop = stop_ev
             self._ws = ws_conn
             self._kernel_dead = None
+            self._kernel_session = None
             self._conn_state = ConnState.CONNECTED
             self._exec_state = ExecState.UNKNOWN
             reader = self._spawn_reader_locked(ws_conn, stop_ev, gen)
@@ -896,7 +897,7 @@ class KaggleKernel:
                 if gen != self._generation:
                     return
 
-        if not validate_message_structure(msg, require_channel=False):
+        if not validate_message_structure(msg, require_channel=True):
             return
 
         ksess = get_kernel_session(msg)
@@ -1459,21 +1460,34 @@ class KaggleKernel:
         self.kernel_info(timeout=min(15.0, max(2.0, deadline - time.monotonic())))
         new_session = self.kernel_session
 
-        if prev_session is not None and new_session is not None and prev_session == new_session:
+        if not prev_session or not new_session or prev_session == new_session:
             self.disconnect()
+            if not prev_session and not new_session:
+                detail = "Kernel session identity was unavailable before and after restart; cannot verify fresh Python process."
+            elif not prev_session or not new_session:
+                detail = "Kernel session identity was not observed across restart; cannot verify fresh Python process."
+            else:
+                detail = "Kernel session identity did not change after restart; cannot verify fresh Python process."
             raise ConnectionError_(
-                "Kernel session identity did not change after restart; cannot verify fresh Python process.",
+                detail,
                 reason="restart_unverified",
+                outcome=OutcomeDetails(
+                    phase="restart",
+                    dispatched="confirmed",
+                    outcome_unknown=True,
+                    reason="restart_unverified",
+                    remediation="Inspect `rnt status` / `rnt sync-status` and verify Python state before continuing.",
+                ),
             )
 
-        logger.info("Kernel %s restarted (session_changed=%s)", self.kernel_id, bool(new_session and new_session != prev_session))
+        logger.info("Kernel %s restarted (session_changed=True)", self.kernel_id)
         return {
             "restarted": True,
             "kernel_id": self.kernel_id,
             "http_status": http_status,
-            "session_changed": bool(new_session and new_session != prev_session),
-            "previous_session_prefix": prev_session[:8] if prev_session else None,
-            "new_session_prefix": new_session[:8] if new_session else None,
+            "session_changed": True,
+            "previous_session_prefix": prev_session[:8],
+            "new_session_prefix": new_session[:8],
         }
 
     def __repr__(self) -> str:

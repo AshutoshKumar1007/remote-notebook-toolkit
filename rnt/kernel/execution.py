@@ -576,8 +576,8 @@ class ExecutionCollector:
 
         ch = get_channel(msg)
         expected_ch = EXPECTED_MSG_CHANNEL.get(msg_type)
-        if expected_ch is not None and ch and ch != expected_ch:
-            # Wrong channel frame must never forge completion or pollute output!
+        if expected_ch is not None and ch != expected_ch:
+            # Missing or wrong channel frame must never forge completion or pollute output.
             return
 
         ksess = get_kernel_session(msg)

@@ -550,6 +550,21 @@ class InteractiveSession:
                 info = rst_fn(timeout=timeout)
             else:
                 info = rst_fn()
+            if isinstance(info, dict) and (info.get("restarted") is False or info.get("session_changed") is False):
+                from rnt.kernel.connection import ConnectionError_
+                from rnt.kernel.execution import OutcomeDetails
+
+                raise ConnectionError_(
+                    "Kernel restart did not confirm a rotated runtime identity.",
+                    reason="restart_unverified",
+                    outcome=OutcomeDetails(
+                        phase="restart",
+                        dispatched="confirmed",
+                        outcome_unknown=True,
+                        reason="restart_unverified",
+                        remediation="Inspect `rnt status` / `rnt sync-status` before retrying or syncing.",
+                    ),
+                )
             self.full_sync()
             self._bootstrap()
             logger.info("Kernel restarted, synced, and bootstrapped")

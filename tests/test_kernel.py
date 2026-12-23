@@ -222,10 +222,76 @@ def test_collector_rejects_wrong_channel_and_missing_reply_status():
     col.handle_message(status_frame("idle", "m1", channel="stdin"))
     assert col.result.complete is False
 
+    # Missing/empty channel must ALSO be rejected symmetrically on collector & reader!
+    no_ch_reply = reply_frame("m1b", status="ok", channel="shell")
+    del no_ch_reply["channel"]
+    no_ch_idle = status_frame("idle", "m1b", channel="iopub")
+    del no_ch_idle["channel"]
+    col_miss = ExecutionCollector("m1b")
+    col_miss.handle_message(no_ch_reply)
+    col_miss.handle_message(no_ch_idle)
+    assert col_miss.result.complete is False and col_miss.result.got_reply is False and col_miss.result.got_idle is False
+
     col2 = ExecutionCollector("m2")
     col2.handle_message(reply_frame("m2", status="bogus", channel="shell"))
     col2.handle_message(status_frame("idle", "m2", channel="iopub"))
     assert col2.result.complete is False
+
+
+def test_reader_rejects_missing_channel_completion_and_observes_valid_error():
+    """Regression for D06: unchanneled ok/idle frames must never forge success over channeled error."""
+    def _responder(req: dict) -> list[dict]:
+        mid = req["header"]["msg_id"]
+        bad_reply = {
+            "header": {"msg_type": "execute_reply", "session": "s-forged"},
+            "parent_header": {"msg_id": mid},
+            "content": {"status": "ok", "execution_count": 1},
+        }
+        bad_idle = {
+            "header": {"msg_type": "status", "session": "s-forged"},
+            "parent_header": {"msg_id": mid},
+            "content": {"execution_state": "idle"},
+        }
+        good_reply = {
+            "channel": "shell",
+            "header": {"msg_type": "execute_reply", "session": "s-real"},
+            "parent_header": {"msg_id": mid},
+            "content": {"status": "error", "execution_count": 1, "ename": "RuntimeError", "evalue": "boom"},
+        }
+        good_idle = {
+            "channel": "iopub",
+            "header": {"msg_type": "status", "session": "s-real"},
+            "parent_header": {"msg_id": mid},
+            "content": {"execution_state": "idle"},
+        }
+        return [bad_reply, bad_idle, good_reply, good_idle]
+
+    ws = FakeWS(responder=_responder)
+    k = KaggleKernel("https://host/k/1/JWE/proxy", "kid")
+    k._ws = ws
+    k._conn_state = ConnState.CONNECTED
+    k._stop.clear()
+    k._start_reader()
+    try:
+        res = k.execute("probe()", timeout=2.0)
+        assert res.complete is True
+        assert res.status == "error" and res.success is False
+        assert res.error is not None and res.error.ename == "RuntimeError"
+        assert k.kernel_session == "s-real"
+
+        # Missing channel on status=dead or kernel_info_reply must ALSO be rejected
+        from rnt.kernel.connection import is_kernel_dead_status, _InfoCollector
+
+        assert is_kernel_dead_status({"header": {"msg_type": "status"}, "content": {"execution_state": "dead"}}) is None
+        assert is_kernel_dead_status({"channel": "iopub", "header": {"msg_type": "status"}, "content": {"execution_state": "dead"}}) == "dead"
+
+        ic = _InfoCollector("info1")
+        ic.feed({"header": {"msg_type": "kernel_info_reply", "session": "bad"}, "parent_header": {"msg_id": "info1"}, "content": {"status": "ok"}})
+        assert ic.content is None and ic.kernel_session is None
+        ic.feed({"channel": "shell", "header": {"msg_type": "kernel_info_reply", "session": "good"}, "parent_header": {"msg_id": "info1"}, "content": {"status": "ok"}})
+        assert ic.content == {"status": "ok"} and ic.kernel_session == "good"
+    finally:
+        k.disconnect()
 
 
 def test_reader_survives_non_dict_json_frame():
