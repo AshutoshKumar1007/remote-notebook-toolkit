@@ -16,6 +16,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
+import rnt
 import rnt.auth.credentials as creds_mod
 import rnt.auth.lifecycle as life_mod
 import rnt.cli._io as io_mod
@@ -410,7 +411,7 @@ def test_json_flag_placement_literals_and_ambiguity_guards(tmp_path: Path, monke
         env = _parse_single_json_stdout(r)
         assert env["command"] == "version"
         assert env["command_path"] == "version"
-        assert env["data"]["version"]
+        assert env["data"]["version"] == rnt.__version__ == "0.4.0b1"
 
     # `--` separator protects literal `--json` as code argument
     seen_code: list[str] = []
@@ -873,3 +874,50 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
         assert rc_mut == 0, (extra_flag, rc_mut, err_mut)
         assert b"Traceback" not in err_mut and b"Exception ignored" not in err_mut
         assert 'name = "pipe_once"' in (one_eff_dir / "rnt.toml").read_text(encoding="utf-8")
+
+
+def test_c12_release_metadata_consistency():
+    import importlib.metadata as md
+
+    assert rnt.__version__ == "0.4.0b1"
+
+    repo_root = Path(__file__).resolve().parents[1]
+    pyproject_path = repo_root / "pyproject.toml"
+    if pyproject_path.is_file():
+        try:
+            import tomllib  # type: ignore[import-not-found]
+        except ModuleNotFoundError:  # Python < 3.11
+            import tomli as tomllib  # type: ignore[no-redef]
+
+        doc = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        proj = doc["project"]
+        assert proj["name"] == "rnt"
+        assert proj["version"] == rnt.__version__
+        assert proj["requires-python"] == ">=3.9"
+        assert proj["license"] == "MIT"
+        assert "LICENSE" in proj["license-files"]
+        assert proj["authors"] == [
+            {"name": "Ashutosh Kumar", "email": "kumarashutosh949520@gmail.com"}
+        ]
+        urls = proj["urls"]
+        assert urls["Homepage"] == "https://github.com/AshutoshKumar1007/remote-notebook-toolkit"
+        assert urls["Repository"] == "https://github.com/AshutoshKumar1007/remote-notebook-toolkit"
+        assert urls["Issues"] == "https://github.com/AshutoshKumar1007/remote-notebook-toolkit/issues"
+
+        lic_file = repo_root / "LICENSE"
+        assert lic_file.is_file()
+        lic_text = lic_file.read_text(encoding="utf-8")
+        assert "MIT License" in lic_text and "Ashutosh Kumar" in lic_text
+        manifest_text = (repo_root / "MANIFEST.in").read_text(encoding="utf-8")
+        assert "include LICENSE" in manifest_text
+
+    try:
+        meta = md.metadata("rnt")
+    except md.PackageNotFoundError:
+        return
+
+    if meta["Version"] == rnt.__version__:
+        assert meta.get("License-Expression") == "MIT"
+        assert "kumarashutosh949520@gmail.com" in (meta.get("Author-email") or "")
+        project_urls = meta.get_all("Project-URL") or []
+        assert any("https://github.com/AshutoshKumar1007/remote-notebook-toolkit" in u for u in project_urls)

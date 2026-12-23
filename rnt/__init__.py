@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 
-__version__ = "0.4.0"
+__version__ = "0.4.0b1"
 
 # Library SDK attaches NullHandler only — never alters root or host logging (OWASP / PEP 282).
 logging.getLogger("rnt").addHandler(logging.NullHandler())
