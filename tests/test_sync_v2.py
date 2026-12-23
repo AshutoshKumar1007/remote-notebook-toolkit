@@ -622,3 +622,67 @@ def test_cli_snapshot_commands_read_only(tmp_path, monkeypatch):
     assert result.exit_code != 0
     assert "No such command" in result.output
     assert CliRunner().invoke(cli_main.cli, ["snapshot", "list"]).exit_code == 0
+
+
+def test_atomic_write_text_recovers_transient_windows_access_denied_and_cleans_persistent_lock(tmp_path, monkeypatch):
+    """Regression for I01: recover brief WinError 5/32 scans while failing closed with 0 debris on held handles."""
+    from rnt.sync.manifest import atomic_write_text
+
+    target = tmp_path / ".rnt" / "state.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('{"rev":"v1"}', encoding="utf-8")
+
+    # 1. Transient WinError 5 (2 attempts) on Windows recovers seamlessly
+    real_replace = os.replace
+    attempts = {"n": 0}
+
+    def _transient_deny(src, dst):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise PermissionError(13, "Access is denied", str(src), 5, str(dst))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(os, "replace", _transient_deny)
+    atomic_write_text(target, '{"rev":"v2"}')
+    assert target.read_text(encoding="utf-8") == '{"rev":"v2"}'
+    assert not list(target.parent.glob(".state.json.*.tmp"))
+
+    # 2. Persistent WinError 5 still fails closed, preserves original state.json, and cleans .tmp debris
+    def _persistent_deny(src, dst):
+        raise PermissionError(13, "Access is denied", str(src), 5, str(dst))
+
+    monkeypatch.setattr(os, "replace", _persistent_deny)
+    with pytest.raises(PermissionError):
+        atomic_write_text(target, '{"rev":"v3"}')
+    assert target.read_text(encoding="utf-8") == '{"rev":"v2"}'
+    assert not list(target.parent.glob(".state.json.*.tmp"))
+    monkeypatch.undo()
+
+    # 3. Genuine held Windows file handle causes `rnt sync` to exit 1 (permission_error) with zero debris
+    if sys.platform == "win32":
+        remote = tmp_path / "remote"
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / "a.py").write_text("X=1\n", encoding="utf-8")
+        (proj / "rnt.toml").write_text(
+            '[project]\nname="held"\n[sync]\nremote_root="' + str(remote).replace("\\", "\\\\") + '"\n',
+            encoding="utf-8",
+        )
+        k = InProcRemoteKernel(remote)
+        sess = InteractiveSession(k, ProjectConfig.load(proj), proj, run_id="1")
+        sess.publish()
+        monkeypatch.setattr(cli_main, "_get_session", lambda project_dir=None, *, bootstrap=True: sess)
+        monkeypatch.chdir(proj)
+        (proj / "a.py").write_text("X=2\n", encoding="utf-8")
+        sf = proj / ".rnt" / "state.json"
+        prior_bytes = sf.read_bytes()
+        with sf.open("rb"):
+            res = CliRunner().invoke(cli_main.cli, ["--json", "sync"])
+        assert res.exit_code == 1, res.output
+        assert json.loads(res.stdout)["error"]["reason"] == "permission_error"
+        assert sf.read_bytes() == prior_bytes
+        assert not list(sf.parent.glob(".state.json.*.tmp"))
+        res_rec = CliRunner().invoke(cli_main.cli, ["--json", "sync"])
+        assert res_rec.exit_code == 0, res_rec.output
+        assert (remote / "a.py").read_text(encoding="utf-8") == "X=2\n"

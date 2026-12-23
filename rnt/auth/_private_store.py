@@ -844,7 +844,8 @@ def atomic_write_private_text(path: Path, text: str) -> None:
             harden_private_path(tmp_path, is_dir=False)
         else:
             os.chmod(tmp_path, 0o600)
-        os.replace(tmp_path, path)
+        from rnt.sync.manifest import _replace_atomic
+        _replace_atomic(tmp_path, path)
         if sys.platform != "win32" and hasattr(os, "O_RDONLY"):
             try:
                 dir_fd = os.open(parent, os.O_RDONLY)

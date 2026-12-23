@@ -12,7 +12,9 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -70,6 +72,21 @@ def compute_revision(manifest: dict[str, str]) -> str:
     return hashlib.sha256(payload).hexdigest()[:12]
 
 
+def _replace_atomic(src: Path | str, dst: Path | str) -> None:
+    """Replace *dst* atomically, retrying only brief Windows filter-driver sharing errors (5/32)."""
+    delays = (0.02, 0.04, 0.06) if sys.platform == "win32" else ()
+    for idx in range(len(delays) + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            winerr = getattr(exc, "winerror", None)
+            if sys.platform == "win32" and winerr in (5, 32) and idx < len(delays):
+                time.sleep(delays[idx])
+                continue
+            raise
+
+
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
     """Write text atomically via a temporary sibling file and os.replace()."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,7 +99,7 @@ def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
                 os.fsync(fh.fileno())
             except OSError:
                 pass
-        os.replace(tmp_name, path)
+        _replace_atomic(tmp_name, path)
     except Exception:
         try:
             os.unlink(tmp_name)

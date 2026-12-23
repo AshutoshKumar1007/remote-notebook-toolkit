@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import perf_counter
 
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
 from rnt.config import ProjectConfig
@@ -39,31 +40,34 @@ def exercise(client, base):
             return connection.respond(404, "unknown")
 
     def bridge(ws):
-        for raw in ws:
-            req = json.loads(raw)
-            assert req["channel"] == "shell" and req["header"]["msg_type"] == "execute_request"
-            args = req["content"]
-            requests.append((args["store_history"], len(raw)))
+        try:
+            for raw in ws:
+                req = json.loads(raw)
+                assert req["channel"] == "shell" and req["header"]["msg_type"] == "execute_request"
+                args = req["content"]
+                requests.append((args["store_history"], len(raw)))
 
-            def send(kind, content):
-                ws.send(json.dumps(dict(header={"msg_type": kind}, parent_header=req["header"],
-                                        content=content, channel="shell" if kind=="execute_reply" else "iopub")))
+                def send(kind, content):
+                    ws.send(json.dumps(dict(header={"msg_type": kind}, parent_header=req["header"],
+                                            content=content, channel="shell" if kind=="execute_reply" else "iopub")))
 
-            def forward(msg):
-                if msg["msg_type"] in {"stream", "error", "display_data", "execute_result"}:
-                    send(msg["msg_type"], msg["content"])
+                def forward(msg):
+                    if msg["msg_type"] in {"stream", "error", "display_data", "execute_result"}:
+                        send(msg["msg_type"], msg["content"])
 
-            busy.set()
-            if "wait_for_release" in args["code"]:
-                started.set()
-            send("status", {"execution_state": "busy"})
-            try:
-                reply = client.execute_interactive(args["code"], output_hook=forward, timeout=40,
-                    silent=args["silent"], store_history=args["store_history"], allow_stdin=False)
-                send("execute_reply", reply["content"])
-            finally:
-                busy.clear()
-            send("status", {"execution_state": "idle"})
+                busy.set()
+                if "wait_for_release" in args["code"]:
+                    started.set()
+                send("status", {"execution_state": "busy"})
+                try:
+                    reply = client.execute_interactive(args["code"], output_hook=forward, timeout=40,
+                        silent=args["silent"], store_history=args["store_history"], allow_stdin=False)
+                    send("execute_reply", reply["content"])
+                finally:
+                    busy.clear()
+                send("status", {"execution_state": "idle"})
+        except ConnectionClosed:
+            pass
 
     with serve(bridge, "127.0.0.1", 0, process_request=route, max_size=4*1024*1024) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
