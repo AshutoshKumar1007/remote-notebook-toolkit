@@ -94,10 +94,10 @@ def resolve_notebook_target(
                 )
             matching = [s for s in sl.sessions if s.run_id == exp_rid]
             if matching:
-                if matching[0].kernel_id is not None and matching[0].kernel_id != exp_kid:
+                if matching[0].kernel_id != exp_kid:
                     raise LifecycleError(
                         "conflict",
-                        f"--run-id {exp_rid} belongs to kernel {matching[0].kernel_id}, not {exp_kid}.",
+                        f"--run-id {exp_rid} belongs to kernel {matching[0].kernel_id!r}, not {exp_kid}.",
                         reason="target_mismatch",
                         code=EXIT.CONFLICT,
                     )
@@ -188,10 +188,10 @@ def resolve_active_run_target(
                     code=EXIT.NOT_CONNECTED,
                 )
             mkid = matching[0].kernel_id
-            if not allow_cross_project_explicit and binding is not None and mkid is not None and mkid != binding.notebook_id:
+            if not allow_cross_project_explicit and binding is not None and mkid != binding.notebook_id:
                 raise LifecycleError(
                     "conflict",
-                    f"--run-id {exp_rid} belongs to notebook {mkid}, outside this bound project ({binding.notebook_id}).",
+                    f"--run-id {exp_rid} belongs to notebook {mkid!r}, outside this bound project ({binding.notebook_id}).",
                     reason="binding_conflict",
                     code=EXIT.CONFLICT,
                 )

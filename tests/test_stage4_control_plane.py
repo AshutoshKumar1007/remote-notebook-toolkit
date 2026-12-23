@@ -630,6 +630,7 @@ def test_keepalive_rejects_invalid_interval_and_returns_130_on_interrupt(tmp_pat
         def keepalive(self, run_id: int) -> None:
             calls.append(run_id)
 
+    monkeypatch.setenv("RNT_CONFIG_DIR", str(tmp_path / "cfg_keepalive"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli_ctrl, "_control", lambda: _FakeCP())
     runner = CliRunner()
@@ -685,6 +686,7 @@ def test_input_add_batch_failure_makes_zero_update_calls(tmp_path, monkeypatch) 
                 raise AssertionError("UpdateKernelSession must never be called on batch lookup failure")
             return {}
 
+    monkeypatch.setenv("RNT_CONFIG_DIR", str(tmp_path / "cfg_keepalive"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli_ctrl, "_control", lambda: ControlPlane(_FakeRPC()))
     runner = CliRunner()
@@ -731,6 +733,7 @@ def test_readonly_cli_works_with_minimal_fakecp_for_extension_compat(tmp_path, m
         def competitions_requiring_acceptance(self, *, kernel_id=None, session_id=None):
             return []
 
+    monkeypatch.setenv("RNT_CONFIG_DIR", str(tmp_path / "cfg_keepalive"))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli_ctrl, "_control", lambda: _MinimalFakeCP())
     runner = CliRunner()
@@ -813,3 +816,148 @@ def test_update_kernel_session_preserves_live_is_internet_enabled(tmp_path) -> N
     assert updates[0]["isInternetEnabled"] is True
     assert updates[1]["isInternetEnabled"] is True
     assert updates[2]["isInternetEnabled"] is False
+
+
+def test_rules_accept_no_replay_and_down_authority_preconditions(tmp_path, monkeypatch) -> None:
+    """Regressions for D01 (consent replay), D04 (missing kernelId on down), D05 (explicit down without identity)."""
+    import json
+    import time
+    import httpx
+    from click.testing import CliRunner
+    import rnt.auth.lifecycle as life_mod
+    import rnt.cli.control as cli_ctrl
+    from rnt.auth._private_store import PrivateStateStore, ScopedCookie, VerifiedAccount, WebAuthSnapshot
+    from rnt.cli.main import cli
+    from rnt.kaggle.control import ControlPlane
+    from rnt.kaggle.models import QuotaLimits, SessionInfo, SessionList
+    from rnt.kaggle.rpc import KaggleRPC
+
+    cfg = tmp_path / "cfg"
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "rnt.toml").write_text('[project]\nname = "d0145"\n', encoding="utf-8")
+    monkeypatch.setenv("RNT_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(life_mod, "resolve_config_dir", lambda config_dir=None: cfg)
+    monkeypatch.chdir(proj)
+
+    store = PrivateStateStore(cfg)
+    now = time.time()
+    snap = WebAuthSnapshot("g1", (ScopedCookie("XSRF-TOKEN", "x", ".kaggle.com"), ScopedCookie("session", "s", ".kaggle.com")), "ua", now)
+    store.commit_verified_login(snapshot=snap, account=VerifiedAccount(1, "user1", "User 1", now))
+    store.bind_project(
+        project_root=proj,
+        account_key="1",
+        notebook_id=17,
+        owner="user1",
+        slug="nb17",
+        notebook_url="https://www.kaggle.com/code/user1/nb17",
+    )
+    store.save_route(
+        project_root=proj,
+        account_key="1",
+        notebook_id=17,
+        run_id="701",
+        host="kkb-production.jupyter-proxy.kaggle.net",
+        proxy_url="https://kkb-production.jupyter-proxy.kaggle.net/k/701/JWE/proxy",
+        bound_mode="bound",
+    )
+
+    calls: list[tuple[str, dict]] = []
+    mode = "ok"
+
+    def _handler(req: httpx.Request) -> httpx.Response:
+        ep = req.url.path.rsplit("/", 1)[-1]
+        body = json.loads(req.content)
+        calls.append((ep, body))
+        if ep == "AcceptKernelCompetitionRules" and mode == "unknown":
+            raise httpx.ReadError("lost reply after dispatch", request=req)
+        return httpx.Response(200, json={})
+
+    from rnt.auth.session_store import SessionStore
+    cp = ControlPlane(rpc=KaggleRPC(store=SessionStore(config_dir=cfg), transport=httpx.MockTransport(_handler)))
+    monkeypatch.setattr(cli_ctrl, "_control", lambda: cp)
+    runner = CliRunner()
+
+    # D01: Positive control (one POST with kernelId=17)
+    calls.clear()
+    r_ok = runner.invoke(cli, ["--json", "rules", "accept", "--competition-id", "22"])
+    assert r_ok.exit_code == 0, r_ok.output
+    assert calls == [("AcceptKernelCompetitionRules", {"competitionId": 22, "kernelId": 17})]
+
+    # D01: Unknown reply must execute ONCE and return exit 7 outcome_unknown (NEVER fall back to sessionId)
+    mode = "unknown"
+    calls.clear()
+    r_unk = runner.invoke(cli, ["--json", "rules", "accept", "--competition-id", "22"])
+    assert r_unk.exit_code == 7, r_unk.output
+    env_unk = json.loads(r_unk.stdout)
+    assert env_unk["ok"] is False and env_unk["error"]["reason"] == "outcome_unknown"
+    assert calls == [("AcceptKernelCompetitionRules", {"competitionId": 22, "kernelId": 17})]
+    mode = "ok"
+
+    # D01: Unbound/unconnected refusal and invalid target make ZERO acceptance RPCs
+    p_unbound = tmp_path / "unbound"
+    p_unbound.mkdir()
+    (p_unbound / "rnt.toml").write_text('[project]\nname="unb"\n', encoding="utf-8")
+    calls.clear()
+    with monkeypatch.context() as mp:
+        mp.chdir(p_unbound)
+        r_unb = runner.invoke(cli, ["--json", "rules", "accept", "--competition-id", "22"])
+    assert r_unb.exit_code == 3 and not calls
+
+    # D04: Implicit bound `down` must refuse missing/null, mismatched, partial, and duplicate inventory
+    for bad_inv, exp_ec in (
+        (SessionList.from_api({"sessions": [{"kernelRunId": 701}], "totalCount": 1}), 6),
+        (SessionList.from_api({"sessions": [{"kernelId": 18, "kernelRunId": 701}], "totalCount": 1}), 6),
+        (SessionList.from_api({"sessions": [{"kernelId": 17, "kernelRunId": 701}], "totalCount": 2}), 7),
+        (SessionList.from_api({"sessions": [{"kernelId": 17, "kernelRunId": 701}, {"kernelId": 17, "kernelRunId": 701}], "totalCount": 2}), 7),
+    ):
+        calls.clear()
+        with monkeypatch.context() as mp:
+            mp.setattr(cp, "list_sessions", lambda _i=bad_inv: _i)
+            r_down_bad = runner.invoke(cli, ["--json", "down", "--yes"])
+        assert r_down_bad.exit_code == exp_ec, (bad_inv, r_down_bad.output)
+        assert not calls
+        assert store.get_route(proj, expected_account_key="1", expected_notebook_id=17) is not None
+
+    # D04 positive control: verified matching kernel_id == 17 succeeds
+    inv_good = SessionList(
+        sessions=[SessionInfo(kernel_id=17, run_id=701, type="INTERACTIVE", title="x")],
+        limits=QuotaLimits(),
+        total_count=1,
+    )
+    calls.clear()
+    with monkeypatch.context() as mp:
+        mp.setattr(cp, "list_sessions", lambda: inv_good)
+        r_down_ok = runner.invoke(cli, ["--json", "down", "--yes"])
+    assert r_down_ok.exit_code == 0, r_down_ok.output
+    assert calls == [("CancelKernelSession", {"kernelSessionId": 701})]
+
+    # D05: Explicit `down --run-id 987 --yes` with web snapshot but missing verified account must fail closed
+    store.mutate(lambda s: s.update({"account": None}))
+    calls.clear()
+    r_no_id = runner.invoke(cli, ["--json", "down", "--run-id", "987", "--yes"])
+    assert r_no_id.exit_code == 4, r_no_id.output
+    assert json.loads(r_no_id.stdout)["error"]["reason"] == "identity_unknown"
+    assert not calls
+
+    # D05: Mid-flight generation change (racing logout during confirmation) refuses dispatch
+    store.commit_verified_login(snapshot=snap, account=VerifiedAccount(1, "user1", "User 1", now))
+
+    def _confirm_and_logout(_prompt: str) -> bool:
+        store.clear_logout()
+        return True
+
+    calls.clear()
+    with monkeypatch.context() as mp:
+        mp.setattr("click.confirm", _confirm_and_logout)
+        r_race_down = runner.invoke(cli, ["down", "--run-id", "987"])
+    assert r_race_down.exit_code == 4 and not calls
+
+    # D05: Unconfirmed --run-id also refused without dispatch, confirmed with identity succeeds
+    store.commit_verified_login(snapshot=snap, account=VerifiedAccount(1, "user1", "User 1", now))
+    r_no_yes = runner.invoke(cli, ["--json", "down", "--run-id", "987"])
+    assert r_no_yes.exit_code == 2 and not calls
+
+    r_exp_ok = runner.invoke(cli, ["--json", "down", "--run-id", "987", "--yes"])
+    assert r_exp_ok.exit_code == 0, r_exp_ok.output
+    assert calls == [("CancelKernelSession", {"kernelSessionId": 987})]

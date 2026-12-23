@@ -43,8 +43,14 @@ Previously, state was fragmented across unsynchronized files (`auth.json`, `sess
   `StateVersionError` (future schema `version != 2`), or `StatePermissionError` and **never**
   overwrite unreadable or newer state files.
 * **Generation CAS (`GenerationConflictError`):** Every login commit and logout rotates
-  `generation` cleanly; stale in-flight logins or route writes holding an older `expected_generation`
-  cannot resurrect credentials after `rnt auth logout`.
+  `generation` cleanly; stale in-flight logins or bound/manual route attachments (`reconnect_project`,
+  `attach_proxy_url`) capture the starting `generation` at entry, disconnect any newly opened socket
+  if state changes before save, and never resurrect credentials or routes after `rnt auth logout`.
+* **Account-switch & logout revocation (`rnt/auth/_private_store.py`):** Switching verified
+  accounts (or logging in after logout / without an active same-account session) atomically clears
+  both `routes` and `unbound_routes` so prior proxy capabilities cannot survive into another
+  account or across switch-back transitions. Only same-account active session renewal preserves
+  existing route capabilities.
 
 ### Legacy isolation & cleanup
 * **Legacy `auth.json`:** Lost domain/path/secure/expiry cookie scoping; ignored unconditionally and
@@ -77,7 +83,7 @@ Previously, state was fragmented across unsynchronized files (`auth.json`, `sess
 | Web login lapsed while cached proxy responds | Reuse verified proxy route; mark `management_verified=False` with warning | Web expiry does not kill a working kernel channel |
 | Cached route missing / expired (`404`/timeout), active matching `run_id` exists in inventory | Report `proxy_recovery_required` (and `runtime_changed` if prior `run_id` differs); instruct `rnt connect --url-stdin` | Never creates a duplicate container or kills active work when a proxy URL expires |
 | Bound notebook has 0 active sessions (confirmed via complete inventory) | Plain `rnt up` returns `inactive`; `--start` performs quota/limit preflight then returns manual-start guidance | Container start stays explicit and gated until live start evidence is verified |
-| `rnt down` with bound route | Verifies `ListKernelSessions` shows the cached `run_id` still active for bound `notebook_id`; refuses if replaced externally; clears matching route only after confirmed cancel | Prevents stopping a replacement session or another project's container |
+| `rnt down` with bound route | Requires verified account identity (`identity_unknown` / `EXIT.AUTH` if absent), verifies complete `ListKernelSessions` shows the cached `run_id` still active with matching `kernel_id == binding.notebook_id` (rejecting missing/null or mismatched parents and replacement runs), re-confirms generation before dispatch, and clears matching routes after confirmed cancel | Prevents stopping another account's/project's container, unowned runs, or unverified replacement sessions |
 
 ---
 

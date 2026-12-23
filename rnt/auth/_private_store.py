@@ -1074,17 +1074,36 @@ class PrivateStateStore:
 
         def _apply(state: dict[str, Any]) -> None:
             existing_acc = state.get("account")
+            prev_uid: int | None = None
+            if isinstance(existing_acc, dict):
+                try:
+                    prev_uid = int(existing_acc.get("user_id", -1))
+                except (TypeError, ValueError):
+                    prev_uid = None
+
             if (
                 not allow_account_switch
                 and not state.get("logged_out")
-                and isinstance(existing_acc, dict)
-                and int(existing_acc.get("user_id", -1)) != account.user_id
+                and prev_uid is not None
+                and prev_uid != account.user_id
             ):
                 raise BindingConflictError(
                     f"Signed-in browser account ({account.username}) differs from current active account "
                     f"({existing_acc.get('username')}).",
                     remediation="Run `rnt auth logout` explicitly before switching Kaggle accounts.",
                 )
+
+            same_active_account = (
+                not state.get("logged_out")
+                and prev_uid is not None
+                and prev_uid == account.user_id
+            )
+            if not same_active_account:
+                # Account switches, post-logout re-logins, and initial logins revoke all prior
+                # bound and manual proxy route capabilities so old handles cannot be reused.
+                state["routes"] = {}
+                state["unbound_routes"] = {}
+
             new_gen = secrets.token_hex(16)
             state["generation"] = new_gen
             state["logged_out"] = False
@@ -1232,8 +1251,8 @@ class PrivateStateStore:
         now = time.time()
 
         def _apply(state: dict[str, Any]) -> CachedRoute:
-            if state.get("logged_out") and expected_generation is not None:
-                raise GenerationConflictError("Session logged out before route could be saved.")
+            if bound_mode == "bound" and state.get("logged_out"):
+                raise GenerationConflictError("Session logged out before bound route could be saved.")
             # Verify no other project owns this same active run_id when account_key matches.
             if bound_mode == "bound" and account_key is not None:
                 for other_root, other_route in state.get("routes", {}).items():
@@ -1298,6 +1317,9 @@ class PrivateStateStore:
         if allow_unbound:
             raw_u = state.get("unbound_routes", {}).get(canon)
             if isinstance(raw_u, dict):
+                if expected_account_key is not None and raw_u.get("account_key") is not None:
+                    if str(raw_u.get("account_key")) != str(expected_account_key):
+                        return None
                 return _route_from_dict(canon, raw_u)
         return None
 

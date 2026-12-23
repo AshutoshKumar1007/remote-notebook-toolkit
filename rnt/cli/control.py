@@ -215,6 +215,33 @@ def ps() -> None:
 
 
 # ── down ───────────────────────────────────────────────────────
+def _require_verified_account_for_down(state: PrivateStateStore) -> tuple[str, str]:
+    """Require a verified Kaggle account before allowing remote session cancellation."""
+    acct = state.get_verified_account()
+    if acct is None:
+        raise CliError(
+            "auth",
+            "Verified Kaggle account identity is required before cancelling remote sessions.",
+            EXIT.AUTH,
+            reason="identity_unknown",
+            remediation="Run `rnt auth login` to verify your account before using `rnt down`.",
+        )
+    return str(acct.user_id), state.get_generation()
+
+
+def _reverify_down_identity(state: PrivateStateStore, expected_account_key: str, expected_gen: str) -> None:
+    """Confirm auth identity and generation have not changed before dispatching cancellation."""
+    cur_acct = state.get_verified_account()
+    if cur_acct is None or str(cur_acct.user_id) != expected_account_key or state.get_generation() != expected_gen:
+        raise CliError(
+            "auth",
+            "Authentication identity or generation changed before session cancellation; refusing to dispatch.",
+            EXIT.AUTH,
+            reason="auth_required",
+            remediation="Inspect `rnt auth status` and `rnt ps` before retrying `rnt down`.",
+        )
+
+
 @click.command(cls=RntCommand)
 @click.option("--all", "all_", is_flag=True, help="Cancel all active sessions after explicit target preview")
 @click.option("--run-id", type=int, default=None, help="Explicit session/run id")
@@ -225,23 +252,27 @@ def down(all_: bool, run_id: int | None, yes: bool) -> None:
     with guard(ctx):
         cp = _control()
         if all_ and run_id is not None:
-            raise CliError("usage", "Cannot combine `--all` with `--run-id`.", EXIT.USAGE)
+            raise CliError("usage", "Cannot combine `--all` with `--run-id`.", EXIT.USAGE, reason="invalid_option")
+        sid_explicit = parse_positive_id(run_id, "--run-id") if run_id is not None else None
         if not yes and json_enabled(ctx):
-            raise CliError("usage", "refusing to cancel without --yes in --json mode", EXIT.USAGE)
+            raise CliError("usage", "refusing to cancel without --yes in --json mode", EXIT.USAGE, reason="missing_parameter")
 
         from rnt.auth._private_store import PrivateStateStore
         from rnt.auth.lifecycle import resolve_config_dir, resolve_project_root
 
         cfg = resolve_config_dir()
         state = PrivateStateStore(cfg)
-        acct = state.get_verified_account()
-        acct_key = str(acct.user_id) if acct is not None else None
-        gen = state.get_generation() if acct is not None else None
+        acct_key, gen = _require_verified_account_for_down(state)
 
         if all_:
             sl = cp.list_sessions()
             if not sl.is_complete:
-                raise CliError("remote_error", "Incomplete session inventory; refusing bulk cancellation.", EXIT.REMOTE)
+                raise CliError(
+                    "remote_error",
+                    "Incomplete session inventory; refusing bulk cancellation.",
+                    EXIT.REMOTE,
+                    reason="inventory_incomplete",
+                )
             targets = [s.run_id for s in sl.sessions if s.run_id is not None]
             if not targets:
                 emit(
@@ -261,6 +292,7 @@ def down(all_: bool, run_id: int | None, yes: bool) -> None:
             if not yes and not click.confirm(f"Cancel ALL {len(targets)} active session(s): {targets}?"):
                 emit(ctx, {"cancelled": []}, "Aborted.")
                 return
+            _reverify_down_identity(state, acct_key, gen)
             summary = cp.cancel_sessions_checked(targets)
             cleanup_failures: dict[int, str] = {}
             for cancelled_id in summary["succeeded"]:
@@ -337,11 +369,12 @@ def down(all_: bool, run_id: int | None, yes: bool) -> None:
             )
             return
 
-        if run_id is not None:
-            sid = parse_positive_id(run_id, "--run-id")
+        if sid_explicit is not None:
+            sid = sid_explicit
             if not yes and not click.confirm(f"Cancel remote session {sid}?"):
                 emit(ctx, {"cancelled": []}, "Aborted.")
                 return
+            _reverify_down_identity(state, acct_key, gen)
             cp.cancel_session(sid)
             state.clear_routes_for_run(sid, expected_account_key=acct_key, expected_generation=gen)
             emit(ctx, {"cancelled": [sid]}, lambda: click.secho("Cancelled. Quota freed (binding retained).", fg="green"))
@@ -356,12 +389,18 @@ def down(all_: bool, run_id: int | None, yes: bool) -> None:
                 "not_connected",
                 "No verified bound project session cached. Pass `--run-id <id>` explicitly or check `rnt ps`.",
                 EXIT.NOT_CONNECTED,
+                reason="not_connected",
             )
 
         sid = parse_positive_id(route.run_id, "cached run_id")
         sl = cp.list_sessions()
         if not sl.is_complete:
-            raise CliError("remote_error", "Incomplete session inventory; refusing unverified shutdown.", EXIT.REMOTE)
+            raise CliError(
+                "remote_error",
+                "Incomplete session inventory; refusing unverified shutdown.",
+                EXIT.REMOTE,
+                reason="inventory_incomplete",
+            )
         matching = [s for s in sl.sessions if s.run_id == sid]
         if not matching:
             other_for_nb = [s for s in sl.sessions if s.kernel_id == binding.notebook_id]
@@ -371,15 +410,22 @@ def down(all_: bool, run_id: int | None, yes: bool) -> None:
                     "conflict",
                     f"Cached run {sid} has already ended; notebook {binding.owner}/{binding.slug} now has replacement run {other_for_nb[0].run_id}. Refusing to follow implicitly — pass `--run-id {other_for_nb[0].run_id}`.",
                     EXIT.CONFLICT,
+                    reason="runtime_changed",
                 )
-            raise CliError("not_connected", f"Run {sid} is no longer active.", EXIT.NOT_CONNECTED)
-        if matching[0].kernel_id is not None and matching[0].kernel_id != binding.notebook_id:
-            raise CliError("conflict", f"Run {sid} does not belong to bound notebook {binding.notebook_id}.", EXIT.CONFLICT)
+            raise CliError("not_connected", f"Run {sid} is no longer active.", EXIT.NOT_CONNECTED, reason="not_connected")
+        if matching[0].kernel_id != binding.notebook_id:
+            raise CliError(
+                "conflict",
+                f"Run {sid} cannot be verified to belong to bound notebook {binding.notebook_id} (reported kernelId={matching[0].kernel_id!r}).",
+                EXIT.CONFLICT,
+                reason="target_mismatch",
+            )
 
         if not yes and not click.confirm(f"Cancel bound remote session {sid} ({binding.owner}/{binding.slug})?"):
             emit(ctx, {"cancelled": []}, "Aborted.")
             return
 
+        _reverify_down_identity(state, acct_key, gen)
         cp.cancel_session(sid)
         state.clear_routes_for_run(sid, expected_account_key=acct_key, expected_generation=gen)
         emit(ctx, {"cancelled": [sid]}, lambda: click.secho("Cancelled. Quota freed (binding retained).", fg="green"))
@@ -773,6 +819,29 @@ def rules() -> None:
     """Competition rules acceptance (per notebook)."""
 
 
+def _resolve_rules_target(cp: ControlPlane, kernel_id: int | None, run_id: int | None) -> dict[str, int]:
+    """Resolve explicit or bound rules target BEFORE dispatching any competition read/consent RPC."""
+    from rnt.auth.lifecycle import LifecycleError
+
+    if kernel_id is not None:
+        return {"kernel_id": _need_kernel_id(cp, kernel_id, run_id)}
+    if run_id is not None:
+        return {"session_id": parse_positive_id(run_id, "--run-id")}
+
+    # Resolve bound notebook first (works even when stopped); only fall back to `_need_sid` when
+    # notebook resolution failed because no bound/cached kernel exists (never after RPC dispatch).
+    try:
+        kid = _need_kernel_id(cp, None, None)
+        return {"kernel_id": kid}
+    except LifecycleError as exc:
+        if exc.reason not in ("not_connected", "unbound_project", "not_found"):
+            raise
+    except CliError as exc:
+        if exc.error_type not in ("not_connected", "not_found"):
+            raise
+    return {"session_id": _need_sid(None)}
+
+
 @rules.command("status")
 @click.option("--kernel-id", type=int, default=None, help="Notebook id")
 @click.option("--run-id", type=int, default=None, help="Session id (defaults to cached)")
@@ -781,24 +850,8 @@ def rules_status(kernel_id: int | None, run_id: int | None) -> None:
     ctx = _ctx()
     with guard(ctx):
         cp = _control()
-        if kernel_id is not None and run_id is not None:
-            kid = _need_kernel_id(cp, kernel_id, run_id)
-            pending = cp.competitions_requiring_acceptance(kernel_id=kid)
-        elif kernel_id is not None:
-            kid = _need_kernel_id(cp, kernel_id, None)
-            pending = cp.competitions_requiring_acceptance(kernel_id=kid)
-        elif run_id is not None:
-            pending = cp.competitions_requiring_acceptance(session_id=parse_positive_id(run_id, "--run-id"))
-        else:
-            # Resolve bound notebook first (works even when stopped), falling back cleanly
-            try:
-                kid = _need_kernel_id(cp, None, None)
-                pending = cp.competitions_requiring_acceptance(kernel_id=kid)
-            except Exception as exc:
-                from rnt.auth.lifecycle import LifecycleError
-                if isinstance(exc, LifecycleError) and exc.reason in ("binding_conflict", "target_mismatch"):
-                    raise
-                pending = cp.competitions_requiring_acceptance(session_id=_need_sid(None))
+        target = _resolve_rules_target(cp, kernel_id, run_id)
+        pending = cp.competitions_requiring_acceptance(**target)
 
         def human() -> None:
             if not pending:
@@ -821,21 +874,8 @@ def rules_accept(competition_id: int, kernel_id: int | None, run_id: int | None)
     with guard(ctx):
         cp = _control()
         cid = parse_positive_id(competition_id, "--competition-id")
-        if kernel_id is not None:
-            kid = _need_kernel_id(cp, kernel_id, run_id)
-            cp.accept_rules(cid, kernel_id=kid)
-        elif run_id is not None:
-            sid = parse_positive_id(run_id, "--run-id")
-            cp.accept_rules(cid, session_id=sid)
-        else:
-            try:
-                kid = _need_kernel_id(cp, None, None)
-                cp.accept_rules(cid, kernel_id=kid)
-            except Exception as exc:
-                from rnt.auth.lifecycle import LifecycleError
-                if isinstance(exc, LifecycleError) and exc.reason in ("binding_conflict", "target_mismatch"):
-                    raise
-                cp.accept_rules(cid, session_id=_need_sid(None))
+        target = _resolve_rules_target(cp, kernel_id, run_id)
+        cp.accept_rules(cid, **target)
         emit(ctx, {"competitionId": cid, "accepted": True},
              lambda: click.secho("Accepted.", fg="green"))
 

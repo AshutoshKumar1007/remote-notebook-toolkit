@@ -709,6 +709,8 @@ def reconnect_project(
         )
 
     state = PrivateStateStore(cfg)
+    raw_start, _ = state.load_state()
+    start_gen = str(raw_start["generation"])
     route = state.get_route(
         project_root,
         allow_unbound=False,
@@ -770,18 +772,26 @@ def reconnect_project(
                 on_output=on_output,
                 bootstrap=False,
             )
-            state.save_route(
-                project_root=project_root,
-                account_key=binding.account_key,
-                notebook_id=binding.notebook_id,
-                run_id=route.run_id,
-                host=route.host,
-                proxy_url=route.proxy_url,
-                kernel_id=sess.kernel.kernel_id,
-                bound_mode="bound",
-            )
-            if setup:
-                sess.run_bootstrap()
+            try:
+                state.save_route(
+                    project_root=project_root,
+                    account_key=binding.account_key,
+                    notebook_id=binding.notebook_id,
+                    run_id=route.run_id,
+                    host=route.host,
+                    proxy_url=route.proxy_url,
+                    kernel_id=sess.kernel.kernel_id,
+                    bound_mode="bound",
+                    expected_generation=start_gen,
+                )
+                if setup:
+                    sess.run_bootstrap()
+            except Exception:
+                try:
+                    sess.disconnect()
+                except Exception:
+                    pass
+                raise
             return ReconnectResult(
                 action="reconnected",
                 session=sess,
@@ -912,6 +922,8 @@ def attach_proxy_url(
         raise LifecycleError("usage", str(exc), reason="invalid_proxy_url", code=2) from None
 
     state = PrivateStateStore(cfg)
+    raw_start, _ = state.load_state()
+    start_gen = str(raw_start["generation"])
     binding = state.get_binding(project_root)
 
     bound_mode = "manual_unbound"
@@ -964,17 +976,25 @@ def attach_proxy_url(
         on_output=on_output,
         bootstrap=False,
     )
-    if setup:
-        session.run_bootstrap()
+    try:
+        if setup:
+            session.run_bootstrap()
 
-    saved = state.save_route(
-        project_root=project_root,
-        account_key=account_key,
-        notebook_id=notebook_id,
-        run_id=sess_info.run_id,
-        host=sess_info.host,
-        proxy_url=sess_info.proxy_url,
-        kernel_id=session.kernel.kernel_id,
-        bound_mode=bound_mode,
-    )
+        saved = state.save_route(
+            project_root=project_root,
+            account_key=account_key,
+            notebook_id=notebook_id,
+            run_id=sess_info.run_id,
+            host=sess_info.host,
+            proxy_url=sess_info.proxy_url,
+            kernel_id=session.kernel.kernel_id,
+            bound_mode=bound_mode,
+            expected_generation=start_gen,
+        )
+    except Exception:
+        try:
+            session.disconnect()
+        except Exception:
+            pass
+        raise
     return session, saved

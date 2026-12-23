@@ -294,3 +294,113 @@ def test_datasource_store_isolates_account_project_and_generation(tmp_path: Path
     # Different account or project sees empty
     assert ds.get(370, account_key="202", project_root=tmp_path / "p1", generation="genA") == []
     assert ds.get(370, account_key="101", project_root=tmp_path / "p2", generation="genA") == []
+
+
+def test_account_switch_and_logout_revoke_both_route_buckets_and_block_racing_attach(tmp_path: Path, monkeypatch):
+    """Regressions for D02 (racing logout attach) and D03 (account switch route revocation)."""
+    from types import SimpleNamespace
+    import rnt.auth.lifecycle as life_mod
+    from rnt.kaggle.rpc import AuthExpired
+    from rnt.session import InteractiveSession
+
+    cfg = tmp_path / "cfg"
+    p_bound = tmp_path / "proj_bound"
+    p_manual = tmp_path / "proj_manual"
+    p_bound.mkdir()
+    p_manual.mkdir()
+    (p_bound / "rnt.toml").write_text('[project]\nname="b"\n', encoding="utf-8")
+    (p_manual / "rnt.toml").write_text('[project]\nname="m"\n', encoding="utf-8")
+
+    st_a = PrivateStateStore(cfg)
+    sess_a = SessionStore(config_dir=cfg)
+    creds_a = CredentialStore(config_dir=cfg)
+    # Separate handles representing another client instance reading private state from disk
+    st_b = PrivateStateStore(cfg)
+    creds_b = CredentialStore(config_dir=cfg)
+
+    url_1 = "https://kkb-production.jupyter-proxy.kaggle.net/k/701/JWE_1/proxy"
+    url_2 = "https://kkb-production.jupyter-proxy.kaggle.net/k/702/JWE_2/proxy"
+
+    st_a.commit_verified_login(snapshot=_make_snapshot("g1", "x1"), account=_make_account(1, "acct1"))
+    st_a.bind_project(
+        project_root=p_bound,
+        account_key="1",
+        notebook_id=17,
+        owner="acct1",
+        slug="nb1",
+        notebook_url="https://www.kaggle.com/code/acct1/nb1",
+    )
+    st_a.save_route(
+        project_root=p_bound, account_key="1", notebook_id=17, run_id="701",
+        host="kkb-production.jupyter-proxy.kaggle.net", proxy_url=url_1, bound_mode="bound",
+    )
+    st_a.save_route(
+        project_root=p_manual, account_key=None, notebook_id=None, run_id="702",
+        host="kkb-production.jupyter-proxy.kaggle.net", proxy_url=url_2, bound_mode="manual_unbound",
+    )
+
+    # Same-account renewal preserves both active route buckets
+    sess_a.save_verified_candidate(_make_snapshot("g1b", "x1b"), _make_account(1, "acct1"))
+    assert creds_b.load_session(project_root=p_bound, allow_unbound=False) is not None
+    assert creds_b.load_session(project_root=p_manual, allow_unbound=True) is not None
+
+    # Switching to account 2 revokes both bound and manual_unbound routes atomically for all handles
+    sess_a.save_verified_candidate(_make_snapshot("g2", "x2"), _make_account(2, "acct2"), allow_account_switch=True)
+    assert st_b.get_verified_account().user_id == 2
+    assert creds_b.load_session(project_root=p_bound, allow_unbound=False) is None
+    assert creds_b.load_session(project_root=p_manual, allow_unbound=True) is None
+
+    # Explicit logout + switch back to account 1 never resurrects old routes
+    sess_a.save_verified_candidate(_make_snapshot("g3", "x3"), _make_account(1, "acct1"), allow_account_switch=True)
+    st_a.clear_logout()
+    st_a.commit_verified_login(snapshot=_make_snapshot("g4", "x4"), account=_make_account(1, "acct1"))
+    assert creds_b.load_session(project_root=p_bound, allow_unbound=False) is None
+    assert creds_b.load_session(project_root=p_manual, allow_unbound=True) is None
+
+    # D02: Racing clear_logout between connect() and save_route() must abort save and disconnect socket
+    disconnected: list[bool] = []
+    fake_rpc = SimpleNamespace(call=lambda *a, **kw: (_ for _ in ()).throw(AuthExpired("expired")))
+
+    def _connect_then_logout(*args, **kwargs):
+        st_b.clear_logout()
+        return SimpleNamespace(
+            kernel=SimpleNamespace(kernel_id="k-702"),
+            disconnect=lambda: disconnected.append(True),
+        )
+
+    monkeypatch.setattr(InteractiveSession, "connect", staticmethod(_connect_then_logout))
+    with pytest.raises(GenerationConflictError):
+        life_mod.attach_proxy_url(url_2, project_dir=p_manual, config_dir=cfg, rpc=fake_rpc)
+
+    assert disconnected == [True]
+    assert st_a.load_state()[0]["logged_out"] is True
+    assert creds_a.load_session(project_root=p_manual, allow_unbound=True) is None
+    assert creds_b.load_session(project_root=p_manual, allow_unbound=True) is None
+
+    # D02: Racing account switch between connect() and save_route() must also abort save & disconnect
+    st_a.commit_verified_login(snapshot=_make_snapshot("g5", "x5"), account=_make_account(1, "acct1"), allow_account_switch=True)
+    disconnected_sw: list[bool] = []
+
+    def _connect_then_switch(*args, **kwargs):
+        sess_a.save_verified_candidate(_make_snapshot("g6", "x6"), _make_account(2, "acct2"), allow_account_switch=True)
+        return SimpleNamespace(
+            kernel=SimpleNamespace(kernel_id="k-702"),
+            disconnect=lambda: disconnected_sw.append(True),
+        )
+
+    monkeypatch.setattr(InteractiveSession, "connect", staticmethod(_connect_then_switch))
+    with pytest.raises(GenerationConflictError):
+        life_mod.attach_proxy_url(url_2, project_dir=p_manual, config_dir=cfg, rpc=fake_rpc)
+    assert disconnected_sw == [True]
+    assert creds_b.load_session(project_root=p_manual, allow_unbound=True) is None
+
+    # D02 positive control: Ordinary manual attach succeeds cleanly when state does not race
+    disconnected_ok: list[bool] = []
+    monkeypatch.setattr(
+        InteractiveSession,
+        "connect",
+        staticmethod(lambda *a, **kw: SimpleNamespace(kernel=SimpleNamespace(kernel_id="k-702"), disconnect=lambda: disconnected_ok.append(True))),
+    )
+    sess_ok, saved_ok = life_mod.attach_proxy_url(url_2, project_dir=p_manual, config_dir=cfg, rpc=fake_rpc)
+    assert not disconnected_ok and saved_ok.bound_mode == "manual_unbound"
+    assert creds_b.load_session(project_root=p_manual, allow_unbound=True) is not None

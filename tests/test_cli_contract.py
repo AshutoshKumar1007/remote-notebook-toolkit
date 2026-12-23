@@ -363,6 +363,12 @@ def test_all_37_commands_representative_json_outcomes(tmp_path: Path, monkeypatc
     runner = CliRunner()
     # Keep route cached across disconnect/down for url test
     for cpath, argv, expected_ec in cases:
+        if cpath == "down":
+            # `auth logout` ran earlier in alphabetical order; restore verified identity + route before testing `down`.
+            ps.commit_verified_login(
+                snapshot=WebAuthSnapshot("g1b", (ScopedCookie("ka_sessionid", "tok", ".kaggle.com"),), "UA", now, "xs"),
+                account=VerifiedAccount(101, "alice", "Alice", now),
+            )
         if cpath == "url":
             ps.save_route(
                 project_root=proj, account_key="101", notebook_id=501, run_id="370",
@@ -598,7 +604,7 @@ def test_down_all_partial_auth_unknown_and_cleanup_failures_atomic_json(tmp_path
             self.fail_clear = fail_clear
 
         def get_verified_account(self):
-            return None
+            return VerifiedAccount(101, "alice", "Alice", 0.0)
 
         def get_generation(self):
             return "g"
@@ -630,7 +636,11 @@ def test_down_all_partial_auth_unknown_and_cleanup_failures_atomic_json(tmp_path
         assert env["error"]["reason"] == exp_reason
         assert env["data"]["cancelled"] == [101]
 
-    # Empty down --all retains full consistent bulk keys
+    # Empty down --all retains full consistent bulk keys (with verified identity present)
+    PrivateStateStore(cfg).commit_verified_login(
+        snapshot=WebAuthSnapshot("g1", (ScopedCookie("ka_sessionid", "tok", ".kaggle.com"),), "UA", time.time(), "xs"),
+        account=VerifiedAccount(101, "alice", "Alice", time.time()),
+    )
     class _EmptyCP:
         def list_sessions(self):
             return SessionList(sessions=[], limits=QuotaLimits(), total_count=0)

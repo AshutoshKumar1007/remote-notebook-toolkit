@@ -171,8 +171,13 @@ class SessionList:
 
     @property
     def is_complete(self) -> bool:
+        if self.incomplete_reason is not None:
+            return False
         if self._complete_flag is not None:
             return self._complete_flag
+        run_ids = [s.run_id for s in self.sessions if s.run_id is not None]
+        if len(run_ids) != len(set(run_ids)):
+            return False
         if self.total_count is None:
             return True
         return len(self.sessions) == self.total_count
