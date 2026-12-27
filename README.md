@@ -1,8 +1,8 @@
-# rnt — Remote Notebook Toolkit for Kaggle (`0.4.0b1` / `v0.4.0` Beta)
+# rnt — Remote Notebook Toolkit for Kaggle (`0.4.0b2` / `v0.4.0` Beta)
 
 [![Offline Test & Packaging Matrix](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/actions/workflows/ci.yml)
 [![Python >=3.9](https://img.shields.io/badge/python-%3E%3D3.9-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/LICENSE)
 
 A standalone, local-first Python **SDK and CLI toolkit** for developing ML/research projects locally while executing remotely against Kaggle interactive kernels.
 
@@ -18,29 +18,34 @@ A standalone, local-first Python **SDK and CLI toolkit** for developing ML/resea
 
 ## Installation
 
+Use a fresh virtual environment with Python 3.9 or later. Keep it outside your project directory. The distribution is `remote-notebook-toolkit`. The CLI is `rnt` and the Python API starts with `from rnt import Rnt`.
+
+**Do not install `rnt` from PyPI.** [That project](https://pypi.org/project/rnt/) also installs `rnt/__init__.py`. Use separate environments for the two projects and for the earlier GitHub beta 1 wheel. Installing over either can leave conflicting or missing files.
+
+For interactive Kaggle sign-in, use this command once this beta is available on PyPI.
+
 ```bash
-pip install .               # core SDK + CLI from local clone (sync, exec, pull, headless control plane)
-pip install -e .            # or editable install for local development
-pip install -e ".[browser]" # optional: explicit browser sign-in (`rnt auth login`)
-playwright install chromium # one-time browser binary if using [browser]
+python -m pip install "remote-notebook-toolkit[browser]==0.4.0b2"
+python -m playwright install chromium
+rnt --version
 ```
+
+For core functionality alone, install `python -m pip install "remote-notebook-toolkit==0.4.0b2"`. From a source checkout, use `python -m pip install .` for core or `python -m pip install -e ".[browser]"` for development with sign-in. Install Chromium as above when using the browser extra.
 
 ## Quickstart Workflow
 
-```bash
-# 1. Authenticate explicitly once in a visible browser window
-rnt auth login
+Use the browser extra for the first login. Start a notebook in Kaggle Web, then replace `OWNER/SLUG` with its actual path. An inactive notebook can return exit 3 on the first bind. Start it in Kaggle Web before connecting.
 
-# 2. Initialize your local project and bind to an existing Kaggle notebook
+```bash
+rnt auth login
 cd my-project
 rnt init
-# First bind returns exit 3 if the notebook is currently inactive on Kaggle; start it in Kaggle Web first
-rnt up --notebook-url https://www.kaggle.com/code/<owner>/<slug>
+rnt up --notebook-url "https://www.kaggle.com/code/OWNER/SLUG"
 
-# 3. Attach with the VS Code Compatible proxy URL (after starting session in Kaggle UI)
-rnt connect --url-stdin
+# Paste the VS Code Compatible URL at the hidden prompt.
+rnt connect
 
-# 4. Daily local-first dev loop (subsequent reconnects run zero setup code)
+# Daily local-first dev loop (subsequent reconnects run zero setup code)
 rnt up                                  # reconnect passively to your project's active session
 rnt sync --dry-run                      # preview files under the 20 MiB source tree cap
 rnt exec --sync "print(1 + 1)"          # publish, verify runtime, execute once (or `--call pkg.mod:fn`)
@@ -51,6 +56,8 @@ rnt pull "*.csv"                        # verified pull (HTTP proxy streaming or
 rnt disconnect                          # close local socket (keeps remote kernel running)
 rnt down                                # explicitly terminate this project's bound container
 ```
+
+For automation, pipe the VS Code Compatible URL to `rnt connect --url-stdin` and close the pipe. Treat the URL as a secret. Avoid shell history, logs and command-line arguments.
 
 ## Architecture
 
@@ -64,12 +71,12 @@ rnt down                                # explicitly terminate this project's bo
 
 ## Documentation
 
-- [`docs/README.md`](docs/README.md) — Documentation index
-- [`docs/auth.md`](docs/auth.md) — Stage 2 Auth, Private State, Project Binding, Classifier & Logging specification
-- [`docs/sync.md`](docs/sync.md) — Frozen Sync V2 specification
-- [`docs/cli.md`](docs/cli.md) — CLI command & `--json` envelope reference
-- [`docs/sdk.md`](docs/sdk.md) — Python SDK facade (`rnt.Rnt`) and exception taxonomy (`rnt.errors`)
-- [`docs/architecture.md`](docs/architecture.md) — Overall three-plane toolkit architecture
+- [`docs/README.md`](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/docs/README.md) — Documentation index
+- [`docs/auth.md`](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/docs/auth.md) — Stage 2 Auth, Private State, Project Binding, Classifier & Logging specification
+- [`docs/sync.md`](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/docs/sync.md) — Frozen Sync V2 specification
+- [`docs/cli.md`](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/docs/cli.md) — CLI command & `--json` envelope reference
+- [`docs/sdk.md`](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/docs/sdk.md) — Python SDK facade (`rnt.Rnt`) and exception taxonomy (`rnt.errors`)
+- [`docs/architecture.md`](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/docs/architecture.md) — Overall three-plane toolkit architecture
 
 ## Private State & Security
 
@@ -80,4 +87,4 @@ rnt down                                # explicitly terminate this project's bo
 
 ## License
 
-MIT License — see [LICENSE](LICENSE) (`Copyright (c) 2026 Ashutosh Kumar`).
+MIT License — see [LICENSE](https://github.com/AshutoshKumar1007/remote-notebook-toolkit/blob/main/LICENSE) (`Copyright (c) 2026 Ashutosh Kumar`).

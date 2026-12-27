@@ -3,8 +3,8 @@ requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rnt"
-version = "0.4.0b1"
+name = "remote-notebook-toolkit"
+version = "0.4.0b2"
 description = "Local-first remote notebook development toolkit (SDK & CLI) for Kaggle"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Required only for explicit interactive browser sign-in (`rnt auth login`):
-#   pip install "rnt[browser]" && playwright install chromium
+#   python -m pip install ".[browser]" && python -m playwright install chromium
 browser = ["playwright>=1.40.0"]
 test = ["pytest>=7.0"]
 qualify = [

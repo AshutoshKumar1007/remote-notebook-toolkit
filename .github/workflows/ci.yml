@@ -53,8 +53,8 @@ jobs:
           import venv
 
           root = pathlib.Path.cwd().resolve()
-          whl = sorted(root.glob("dist/rnt-*.whl"))[0]
-          sdist = sorted(root.glob("dist/rnt-*.tar.gz"))[0]
+          whl, = root.glob("dist/remote_notebook_toolkit-*.whl")
+          sdist, = root.glob("dist/remote_notebook_toolkit-*.tar.gz")
           td = pathlib.Path(tempfile.mkdtemp(prefix="rnt-ci-"))
           try:
               venv_dir = td / "ext-venv"
@@ -71,7 +71,7 @@ jobs:
               scratch = td / "scratch"
               scratch.mkdir()
               mod_file = subprocess.check_output(
-                  [vpy, "-c", "import pathlib, rnt; print(pathlib.Path(rnt.__file__).resolve())"],
+                  [vpy, "-c", "import importlib.metadata as md, pathlib, rnt; assert md.version('remote-notebook-toolkit') == rnt.__version__; print(pathlib.Path(rnt.__file__).resolve())"],
                   cwd=str(scratch),
                   text=True,
               ).strip()
@@ -130,7 +130,7 @@ jobs:
           import venv
 
           root = pathlib.Path.cwd().resolve()
-          whl = sorted(root.glob("dist/rnt-*.whl"))[0]
+          whl, = root.glob("dist/remote_notebook_toolkit-*.whl")
           td = pathlib.Path(tempfile.mkdtemp(prefix="rnt-floor-"))
           try:
               venv_dir = td / "floor-venv"
@@ -151,6 +151,7 @@ jobs:
                   vpy, "-c",
                   "import importlib.metadata as md, pathlib, rnt; "
                   "assert md.version('click') == '8.1.0'; "
+                  "assert md.version('remote-notebook-toolkit') == rnt.__version__; "
                   "p = pathlib.Path(rnt.__file__).resolve(); "
                   f"assert pathlib.Path({str(root)!r}) not in p.parents",
               ], cwd=str(ext_run), check=True)

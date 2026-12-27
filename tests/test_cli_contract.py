@@ -410,7 +410,7 @@ def test_json_flag_placement_literals_and_ambiguity_guards(tmp_path: Path, monke
         env = _parse_single_json_stdout(r)
         assert env["command"] == "version"
         assert env["command_path"] == "version"
-        assert env["data"]["version"] == rnt.__version__ == "0.4.0b1"
+        assert env["data"]["version"] == rnt.__version__ == "0.4.0b2"
 
     # `--` separator protects literal `--json` as code argument
     seen_code: list[str] = []
@@ -886,7 +886,7 @@ def test_real_subprocess_pipe_contract_and_exit_code_parity(tmp_path: Path):
 def test_c12_release_metadata_consistency():
     import importlib.metadata as md
 
-    assert rnt.__version__ == "0.4.0b1"
+    assert rnt.__version__ == "0.4.0b2"
 
     repo_root = Path(__file__).resolve().parents[1]
     pyproject_path = repo_root / "pyproject.toml"
@@ -898,7 +898,8 @@ def test_c12_release_metadata_consistency():
 
         doc = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
         proj = doc["project"]
-        assert proj["name"] == "rnt"
+        assert proj["name"] == "remote-notebook-toolkit"
+        assert proj["scripts"]["rnt"] == "rnt.cli.main:cli"
         assert proj["version"] == rnt.__version__
         assert proj["requires-python"] == ">=3.9"
         assert proj["license"] == "MIT"
@@ -919,12 +920,19 @@ def test_c12_release_metadata_consistency():
         assert "include LICENSE" in manifest_text
 
     try:
-        meta = md.metadata("rnt")
+        dist = md.distribution("remote-notebook-toolkit")
     except md.PackageNotFoundError:
+        # A plain source checkout can run without installed distribution metadata.
+        assert pyproject_path.is_file()
         return
 
-    if meta["Version"] == rnt.__version__:
-        assert meta.get("License-Expression") == "MIT"
-        assert "kumarashutosh949520@gmail.com" in (meta.get("Author-email") or "")
-        project_urls = meta.get_all("Project-URL") or []
-        assert any("https://github.com/AshutoshKumar1007/remote-notebook-toolkit" in u for u in project_urls)
+    meta = dist.metadata
+    assert meta["Name"] == "remote-notebook-toolkit"
+    assert meta["Version"] == rnt.__version__
+    assert meta.get("License-Expression") == "MIT"
+    assert "kumarashutosh949520@gmail.com" in (meta.get("Author-email") or "")
+    project_urls = meta.get_all("Project-URL") or []
+    assert any("https://github.com/AshutoshKumar1007/remote-notebook-toolkit" in u for u in project_urls)
+    assert [(ep.name, ep.value) for ep in dist.entry_points if ep.group == "console_scripts"] == [
+        ("rnt", "rnt.cli.main:cli")
+    ]
