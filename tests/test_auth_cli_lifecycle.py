@@ -235,6 +235,10 @@ def test_auth_login_guards_loop_profile_lock_guest_and_account_switch(tmp_path: 
         with pytest.raises(AuthFlowError, match="Playwright is required") as exc_pw:
             auth_login(config_dir=cfg, profile_dir=prof)
         assert exc_pw.value.reason == "missing_playwright"
+        guidance = exc_pw.value.remediation or ""
+        assert 'python -m pip install "playwright>=1.40.0"' in guidance
+        assert "python -m playwright install chromium" in guidance
+        assert "rnt[browser]" not in guidance
 
     # 2. Busy profile lock detected cleanly without touching Chromium SingletonLock
     mkdir_private(cfg)

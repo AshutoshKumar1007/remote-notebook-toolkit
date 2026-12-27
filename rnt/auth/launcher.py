@@ -273,7 +273,10 @@ def auth_login(
             raise AuthFlowError(
                 "Playwright is required for interactive login.",
                 reason="missing_playwright",
-                remediation="Install browser support (`pip install rnt[browser]`) and run `playwright install chromium`.",
+                remediation=(
+                    'Run `python -m pip install "playwright>=1.40.0"` in the RNT environment, '
+                    "then `python -m playwright install chromium`."
+                ),
             ) from exc
 
     cfg_dir = Path(config_dir or _creds_mod.default_config_dir())
